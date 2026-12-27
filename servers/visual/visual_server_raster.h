@@ -554,6 +554,7 @@ public:
 
 	BIND5(environment_set_fog, RID, bool, const Color &, const Color &, float)
 	BIND7(environment_set_fog_depth, RID, bool, float, float, float, bool, float)
+	BIND5(environment_set_rtgi, RID, bool, RID, RID, const PoolVector<Vector3> &)
 	BIND5(environment_set_fog_height, RID, bool, float, float, float)
 
 #undef BINDBASE

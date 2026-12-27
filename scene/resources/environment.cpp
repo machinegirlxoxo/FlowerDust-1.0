@@ -394,6 +394,20 @@ bool Environment::is_ssr_rough() const {
 	return ssr_roughness;
 }
 
+int Environment::rtgi_enabled_count = 0;
+
+void Environment::set_rtgi_enabled(bool p_enable) {
+	if (rtgi_enabled == p_enable) {
+		return;
+	}
+	rtgi_enabled = p_enable;
+	rtgi_enabled_count += p_enable ? 1 : -1;
+	rtgi_revision++;
+	if (!p_enable) {
+		VS::get_singleton()->environment_set_rtgi(environment, false, RID(), RID(), PoolVector<Vector3>());
+	}
+}
+
 void Environment::set_ssao_enabled(bool p_enable) {
 	ssao_enabled = p_enable;
 	VS::get_singleton()->environment_set_ssao(environment, ssao_enabled, ssao_radius, ssao_intensity, ssao_radius2, ssao_intensity2, ssao_bias, ssao_direct_light_affect, ssao_ao_channel_affect, ssao_color, VS::EnvironmentSSAOQuality(ssao_quality), VS::EnvironmentSSAOBlur(ssao_blur), ssao_edge_sharpness);
@@ -973,6 +987,31 @@ void Environment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::REAL, "ss_reflections_depth_tolerance", PROPERTY_HINT_RANGE, "0.1,128,0.1"), "set_ssr_depth_tolerance", "get_ssr_depth_tolerance");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "ss_reflections_roughness"), "set_ssr_rough", "is_ssr_rough");
 
+#define RTGI_BIND(m_type, m_name, m_hint, m_range)                                                          \
+	ClassDB::bind_method(D_METHOD("set_rtgi_" #m_name, "value"), &Environment::set_rtgi_##m_name);          \
+	ClassDB::bind_method(D_METHOD("get_rtgi_" #m_name), &Environment::get_rtgi_##m_name);                   \
+	ADD_PROPERTY(PropertyInfo(Variant::m_type, "rtgi_" #m_name, m_hint, m_range), "set_rtgi_" #m_name, "get_rtgi_" #m_name);
+
+	ADD_GROUP("Ray Traced GI", "rtgi_");
+	ClassDB::bind_method(D_METHOD("set_rtgi_enabled", "enabled"), &Environment::set_rtgi_enabled);
+	ClassDB::bind_method(D_METHOD("is_rtgi_enabled"), &Environment::is_rtgi_enabled);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rtgi_enabled"), "set_rtgi_enabled", "is_rtgi_enabled");
+	RTGI_BIND(REAL, full_distance, PROPERTY_HINT_EXP_RANGE, "0,500,0.1,or_greater");
+	RTGI_BIND(REAL, max_distance, PROPERTY_HINT_EXP_RANGE, "1,500,0.1,or_greater");
+	RTGI_BIND(REAL, probe_spacing, PROPERTY_HINT_RANGE, "0.25,8,0.05");
+	RTGI_BIND(INT, rays_per_probe, PROPERTY_HINT_RANGE, "16,256,1");
+	RTGI_BIND(REAL, energy, PROPERTY_HINT_RANGE, "0,8,0.01");
+	RTGI_BIND(REAL, bounce, PROPERTY_HINT_RANGE, "0,1,0.01");
+	RTGI_BIND(REAL, hysteresis, PROPERTY_HINT_RANGE, "0,0.99,0.01");
+	RTGI_BIND(REAL, normal_bias, PROPERTY_HINT_RANGE, "0,2,0.01");
+	RTGI_BIND(BOOL, ray_traced_shadows, PROPERTY_HINT_NONE, "");
+	RTGI_BIND(BOOL, probe_visibility_rays, PROPERTY_HINT_NONE, "");
+	RTGI_BIND(BOOL, reflections, PROPERTY_HINT_NONE, "");
+	RTGI_BIND(REAL, reflection_max_roughness, PROPERTY_HINT_RANGE, "0,1,0.01");
+	RTGI_BIND(COLOR, sky_color, PROPERTY_HINT_NONE, "");
+	RTGI_BIND(REAL, sky_energy, PROPERTY_HINT_RANGE, "0,16,0.01");
+#undef RTGI_BIND
+
 	ClassDB::bind_method(D_METHOD("set_ssao_enabled", "enabled"), &Environment::set_ssao_enabled);
 	ClassDB::bind_method(D_METHOD("is_ssao_enabled"), &Environment::is_ssao_enabled);
 
@@ -1179,7 +1218,7 @@ void Environment::_bind_methods() {
 Environment::Environment() :
 		bg_mode(BG_CLEAR_COLOR),
 		tone_mapper(TONE_MAPPER_LINEAR),
-		ssao_blur(SSAO_BLUR_3x3),
+		ssao_blur(SSAO_BLUR_1x1),
 		ssao_quality(SSAO_QUALITY_MEDIUM),
 		glow_blend_mode(GLOW_BLEND_MODE_ADDITIVE),
 		dof_blur_far_quality(DOF_BLUR_QUALITY_LOW),
@@ -1229,7 +1268,7 @@ Environment::Environment() :
 	ssao_bias = 0.01;
 	ssao_direct_light_affect = 0.0;
 	ssao_ao_channel_affect = 0.0;
-	ssao_blur = SSAO_BLUR_3x3;
+	ssao_blur = SSAO_BLUR_1x1;
 	set_ssao_edge_sharpness(4);
 	set_ssao_quality(SSAO_QUALITY_MEDIUM);
 
@@ -1281,5 +1320,8 @@ Environment::Environment() :
 }
 
 Environment::~Environment() {
+	if (rtgi_enabled) {
+		rtgi_enabled_count--;
+	}
 	VS::get_singleton()->free(environment);
 }

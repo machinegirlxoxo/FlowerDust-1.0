@@ -973,6 +973,17 @@ void RasterizerSceneGLES3::environment_set_fog_height(RID p_env, bool p_enable, 
 	env->fog_height_curve = p_height_curve;
 }
 
+void RasterizerSceneGLES3::environment_set_rtgi(RID p_env, bool p_enable, RID p_probes, RID p_scene_data, const PoolVector<Vector3> &p_params) {
+	Environment *env = environment_owner.getornull(p_env);
+	ERR_FAIL_COND(!env);
+	ERR_FAIL_COND(p_enable && (p_params.size() < 8 || p_params.size() > 48 || (p_params.size() - 8) % 5 != 0));
+
+	env->rtgi_enabled = p_enable;
+	env->rtgi_probes = p_probes;
+	env->rtgi_scene_data = p_scene_data;
+	env->rtgi_params = p_params;
+}
+
 bool RasterizerSceneGLES3::is_environment(RID p_env) {
 	return environment_owner.owns(p_env);
 }
@@ -2198,6 +2209,63 @@ void RasterizerSceneGLES3::_render_list(RenderList::Element **p_elements, int p_
 
 		_set_cull(e->sort_key & RenderList::SORT_KEY_MIRROR_FLAG, e->sort_key & RenderList::SORT_KEY_CULL_DISABLED_FLAG, p_reverse_cull);
 
+		if (!p_shadow) {
+			RasterizerStorageGLES3::Texture *rtgi_tex = nullptr;
+			RasterizerStorageGLES3::Texture *rtgi_data = nullptr;
+			if (current_env && current_env->rtgi_enabled) {
+				rtgi_tex = storage->texture_owner.getornull(current_env->rtgi_probes);
+				rtgi_data = storage->texture_owner.getornull(current_env->rtgi_scene_data);
+			}
+			bool rtgi_on = rtgi_tex && rtgi_data;
+			state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_ENABLED, rtgi_on);
+			bool rtgi_visibility = false;
+			bool rtgi_shadows = false;
+			if (rtgi_on) {
+				PoolVector<Vector3>::Read p = current_env->rtgi_params.read();
+				glActiveTexture(GL_TEXTURE0 + storage->config.max_texture_image_units - 15);
+				glBindTexture(GL_TEXTURE_2D, rtgi_data->get_ptr()->tex_id);
+				glActiveTexture(GL_TEXTURE0 + storage->config.max_texture_image_units - 14);
+				glBindTexture(GL_TEXTURE_2D, rtgi_tex->get_ptr()->tex_id);
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_COUNTS, p[0]);
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_SPACING, p[1].x);
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_CASCADES, p[1].y);
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_NORMAL_BIAS, p[1].z);
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_ENERGY, p[2].x);
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_RANGES, Vector2(p[2].y, p[2].z));
+				rtgi_visibility = p[3].x > 0.5;
+				rtgi_shadows = p[3].y > 0.5;
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_ORIGIN0, p[4]);
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_ORIGIN1, p[5]);
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_ORIGIN2, p[6]);
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_ORIGIN3, p[7]);
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_REFLECTION_ROUGHNESS, p[3].z);
+				int light_count = (current_env->rtgi_params.size() - 8) / 5;
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_LIGHT_COUNT, light_count);
+				rtgi_frame_index = GLOBAL_GET("rendering/quality/rtgi/temporal_denoise") ? storage->frame.count % 8 : 0;
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_FRAME, float(rtgi_frame_index));
+				// Screen traces need last frame's image from the temporal pass.
+				RasterizerStorageGLES3::RenderTarget *rt = storage->frame.current_rt;
+				// Unit max - 16 belongs to materials on 16-unit GPUs.
+				bool screen = rtgi_temporal_apply && storage->config.max_texture_image_units >= 24 &&
+						rt->rtgi_width == rt->width && rt->rtgi_height == rt->height &&
+						rt->rtgi_last_frame != 0 && storage->frame.count - rt->rtgi_last_frame <= 1;
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_SCREEN_TRACES, screen && bool(GLOBAL_GET("rendering/quality/rtgi/screen_traces")));
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_GATHER, screen && bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_gather")));
+				rtgi_gather_reach = p[1].x * 3.0;
+				if (screen) {
+					glActiveTexture(GL_TEXTURE0 + storage->config.max_texture_image_units - 16);
+					glBindTexture(GL_TEXTURE_2D, rt->rtgi_tex[rt->rtgi_index]);
+					state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_SCREEN_MATRIX, rt->rtgi_prev_view_proj);
+					state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_SCREEN_SIZE, Vector2(rt->width, rt->height));
+				}
+				if (light_count > 0) {
+					glUniform3fv(state.scene_shader.get_uniform(SceneShaderGLES3::RTGI_LIGHTS), light_count * 5, &p[8].x);
+				}
+			}
+			state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_PROBE_VISIBILITY, rtgi_visibility);
+			state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_SHADOWS, rtgi_shadows);
+		}
+
 		state.scene_shader.set_uniform(SceneShaderGLES3::WORLD_TRANSFORM, e->instance->transform);
 
 		_render_geometry(e);
@@ -3332,13 +3400,13 @@ void RasterizerSceneGLES3::_render_mrts(Environment *env, const CameraMatrix &p_
 		float radius = env->ssao_radius;
 		state.ssao_shader.set_uniform(SsaoShaderGLES3::RADIUS, radius);
 		float intensity = env->ssao_intensity;
-		state.ssao_shader.set_uniform(SsaoShaderGLES3::INTENSITY_DIV_R6, intensity / pow(radius, 6.0f));
+		state.ssao_shader.set_uniform(SsaoShaderGLES3::INTENSITY, intensity);
 
 		if (env->ssao_radius2 > 0.001) {
 			float radius2 = env->ssao_radius2;
 			state.ssao_shader.set_uniform(SsaoShaderGLES3::RADIUS2, radius2);
 			float intensity2 = env->ssao_intensity2;
-			state.ssao_shader.set_uniform(SsaoShaderGLES3::INTENSITY_DIV_R62, intensity2 / pow(radius2, 6.0f));
+			state.ssao_shader.set_uniform(SsaoShaderGLES3::INTENSITY2, intensity2);
 		}
 
 		float proj_info[4] = {
@@ -3575,6 +3643,686 @@ void RasterizerSceneGLES3::_render_mrts(Environment *env, const CameraMatrix &p_
 	state.effect_blur_shader.set_conditional(EffectBlurShaderGLES3::SIMPLE_COPY, false);
 }
 
+#include "shaders/rtgi_shared.gen.h"
+
+static const char *rtgi_temporal_vertex = R"(
+void main() {
+	vec2 p = vec2((gl_VertexID == 1 || gl_VertexID == 2) ? 1.0 : -1.0, gl_VertexID >= 2 ? 1.0 : -1.0);
+	gl_Position = vec4(p, 0.0, 1.0);
+}
+)";
+
+static const char *rtgi_temporal_fragment = R"(
+uniform highp sampler2D current_color;
+uniform highp sampler2D current_depth;
+uniform highp sampler2D history;
+uniform highp mat4 inv_view_proj;
+uniform highp mat4 view_proj;
+uniform highp mat4 prev_view_proj;
+uniform int copy_only;
+uniform int history_valid;
+uniform int gather_rays; // 0 writes an empty gather.
+uniform highp float gather_reach;
+uniform highp float gather_frame;
+uniform int world_rays;
+// Last frame's unfiltered probes, one layer per coefficient: the light at a
+// normal m is layer0 + layer1 * m.x + layer2 * m.y + layer3 * m.z.
+uniform highp sampler2DArray raw_history;
+uniform int coefficient;
+uniform int directional;
+uniform int probe_filter;
+// Importance sampling: one ray per texel, a 4x4 block of texels per probe.
+uniform highp sampler2D ray_light; // Light in rgb; weight in a, negative on a miss.
+uniform highp sampler2D ray_dir; // World direction in rgb, guide bin in a.
+uniform highp sampler2D guide_history; // Luminance per direction bin, 4x4 per probe.
+uniform int guide_valid;
+uniform uint ray_seed; // Changes every frame.
+layout(location = 0) out highp vec4 frag;
+// Written by the probe gather only.
+layout(location = 1) out highp vec4 frag_x;
+layout(location = 2) out highp vec4 frag_y;
+layout(location = 3) out highp vec4 frag_z;
+
+highp vec4 unproject(vec2 uv) {
+	highp float d = texelFetch(current_depth, ivec2(uv * vec2(textureSize(current_depth, 0))), 0).r;
+	highp vec4 h = inv_view_proj * vec4(vec3(uv, d) * 2.0 - 1.0, 1.0);
+	return vec4(h.xyz / h.w, d >= 1.0 ? -1.0 : 1.0 / h.w); // World position, view depth.
+}
+
+// Position and normal under a probe. False for sky.
+bool probe_surface(ivec2 probe, out highp vec4 here, out vec3 n) {
+	ivec2 size = textureSize(current_color, 0);
+	vec2 texel = 1.0 / vec2(size);
+	vec2 uv = (vec2(min(probe * 4 + 2, size - 1)) + 0.5) * texel;
+	here = unproject(uv);
+	n = vec3(0.0);
+	if (here.w < 0.0) {
+		return false;
+	}
+	highp vec4 r = unproject(uv + vec2(texel.x, 0.0));
+	highp vec4 l = unproject(uv - vec2(texel.x, 0.0));
+	highp vec4 u = unproject(uv + vec2(0.0, texel.y));
+	highp vec4 d = unproject(uv - vec2(0.0, texel.y));
+	highp vec3 dx = abs(r.w - here.w) < abs(l.w - here.w) ? r.xyz - here.xyz : here.xyz - l.xyz;
+	highp vec3 dy = abs(u.w - here.w) < abs(d.w - here.w) ? u.xyz - here.xyz : here.xyz - d.xyz;
+	n = normalize(cross(dx, dy));
+	return true;
+}
+
+void probe_basis(vec3 n, out vec3 t, out vec3 bt) {
+	t = normalize(cross(abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), n));
+	bt = cross(n, t);
+}
+
+// Light arriving along one ray: through last frame's image first, then the
+// scene's triangles. Alpha is 0 if the ray found nothing.
+vec4 trace_ray(highp vec3 ro, vec3 rd) {
+	ivec2 size = textureSize(current_color, 0);
+	highp float before = 0.0;
+	for (int i = 1; i <= 16; i++) {
+		highp float f = float(i) / 16.0;
+		highp float dist = gather_reach * f * f;
+		highp vec4 clip = view_proj * vec4(ro + rd * dist, 1.0);
+		if (clip.w <= 0.05 || any(greaterThanEqual(abs(clip.xy), vec2(clip.w)))) {
+			break;
+		}
+		vec2 at = clip.xy / clip.w * 0.5 + 0.5;
+		highp float seen = unproject(at).w;
+		highp float behind = clip.w - seen;
+		if (seen > 0.0 && behind > 0.02 + 0.002 * clip.w) {
+			if (behind < 0.1 + (dist - before) + 0.02 * clip.w) {
+				return vec4(texelFetch(current_color, ivec2(at * vec2(size)), 0).rgb, 1.0);
+			}
+			break;
+		}
+		before = dist;
+	}
+	// Off screen or hidden: trace the scene's triangles.
+	if (world_rays == 1) {
+		highp float hit_t;
+		int inst;
+		int hit = rtgi_closest(ro, rd, hit_t, inst);
+		if (hit >= 0) {
+			return vec4(rtgi_shade_hit(hit, inst, ro + rd * hit_t, rd, vec3(0.0)), 1.0);
+		}
+	}
+	return vec4(0.0);
+}
+
+// The probe that saw this surface point last frame. False if none did.
+bool history_probe(highp vec3 pos, out ivec2 old_probe) {
+	old_probe = ivec2(0);
+	ivec2 size = textureSize(current_color, 0);
+	highp vec4 prev = prev_view_proj * vec4(pos, 1.0);
+	if (history_valid == 0 || prev.w <= 0.0 || any(greaterThanEqual(abs(prev.xy), vec2(prev.w)))) {
+		return false;
+	}
+	ivec2 old_px = ivec2((prev.xy / prev.w * 0.5 + 0.5) * vec2(size));
+	if (abs(texelFetch(history, old_px, 0).a - prev.w) > 0.05 * prev.w) {
+		return false;
+	}
+	old_probe = old_px / 4;
+	return true;
+}
+
+// Turns the sums over a probe's rays into its four coefficients and blends them
+// with the previous frames. frag_x/y/z hold the sums of light * direction.
+void finish_probe(vec3 n, highp vec3 pos, float rays) {
+	// How far the light leans from where an even hemisphere would put it.
+	float lean = directional == 1 ? 1.0 : 0.0;
+	vec3 even = frag.rgb * (2.0 / 3.0);
+	frag_x.rgb = lean * (frag_x.rgb / rays - even * n.x);
+	frag_y.rgb = lean * (frag_y.rgb / rays - even * n.y);
+	frag_z.rgb = lean * (frag_z.rgb / rays - even * n.z);
+	// At the probe's own normal the result stays the plain average.
+	frag.rgb -= frag_x.rgb * n.x + frag_y.rgb * n.y + frag_z.rgb * n.z;
+
+	// Accumulate where last frame saw the same surface.
+	ivec2 old_probe;
+	if (!history_probe(pos, old_probe)) {
+		return;
+	}
+	frag = mix(frag, texelFetch(raw_history, ivec3(old_probe, 0), 0), 0.9);
+	frag_x = mix(frag_x, texelFetch(raw_history, ivec3(old_probe, 1), 0), 0.9);
+	frag_y = mix(frag_y, texelFetch(raw_history, ivec3(old_probe, 2), 0), 0.9);
+	frag_z = mix(frag_z, texelFetch(raw_history, ivec3(old_probe, 3), 0), 0.9);
+}
+
+// One screen probe per 4x4 pixels, stored in the rows above the image. RGB is
+// the light from rays that hit something on screen, A the fraction that hit.
+void gather() {
+	ivec2 size = textureSize(current_color, 0);
+	ivec2 probe = ivec2(gl_FragCoord.xy);
+	highp vec4 here;
+	vec3 n;
+	frag = vec4(0.0);
+	frag_x = vec4(0.0);
+	frag_y = vec4(0.0);
+	frag_z = vec4(0.0);
+	if (gather_rays == 0 || !probe_surface(probe, here, n)) {
+		return;
+	}
+	vec3 t, bt;
+	probe_basis(n, t, bt);
+	highp vec3 ro = here.xyz + n * (0.01 + 0.002 * here.w);
+	float turn = fract(52.9829189 * fract(dot(vec2(probe), vec2(0.06711056, 0.00583715)))) * 6.2831853 + gather_frame * 0.7854;
+	for (int k = 0; k < gather_rays; k++) {
+		float q = sqrt((float(k) + 0.5) / float(gather_rays));
+		float a = turn + float(k) * 2.39996;
+		vec3 rd = (t * cos(a) + bt * sin(a)) * q + n * sqrt(1.0 - q * q);
+		vec4 light = trace_ray(ro, rd);
+		frag += light;
+		frag_x.rgb += light.rgb * rd.x;
+		frag_y.rgb += light.rgb * rd.y;
+		frag_z.rgb += light.rgb * rd.z;
+	}
+	frag /= float(gather_rays);
+	finish_probe(n, here.xyz, float(gather_rays));
+}
+
+// --- Importance sampling ---
+//
+// A ray direction comes from a point (a, b) in the unit square: a gives the
+// angle from the normal (sin = sqrt(a)), b the angle around it. Uniform points
+// give the usual cosine weighted rays. The square is cut into 4x4 bins, and
+// bins that were bright get more points. Each ray is weighted by
+// (uniform density / density used), so the expected result does not change.
+
+float random_float(uvec3 v) {
+	uint h = v.x * 1664525u + v.y * 22695477u + v.z * 1013904223u;
+	h = (h ^ (h >> 16u)) * 2246822519u;
+	h = (h ^ (h >> 13u)) * 3266489917u;
+	return float((h ^ (h >> 16u)) >> 8u) / 16777216.0;
+}
+
+// Traces the ray belonging to this texel. Writes light and weight to frag,
+// direction and bin to frag_x.
+void trace_guided() {
+	ivec2 px = ivec2(gl_FragCoord.xy);
+	ivec2 probe = px / 4;
+	ivec2 cell = px - probe * 4;
+	highp vec4 here;
+	vec3 n;
+	frag = vec4(0.0);
+	frag_x = vec4(0.0);
+	frag_y = vec4(0.0);
+	frag_z = vec4(0.0);
+	if (!probe_surface(probe, here, n)) {
+		return;
+	}
+
+	// Half of the chance stays even: no direction is ever starved, and no
+	// weight exceeds 2.
+	float chance[16];
+	float sum = 0.0;
+	ivec2 old_probe;
+	bool guided = guide_valid == 1 && history_probe(here.xyz, old_probe);
+	for (int i = 0; i < 16; i++) {
+		chance[i] = guided ? max(texelFetch(guide_history, old_probe * 4 + ivec2(i % 4, i / 4), 0).r, 0.0) : 0.0;
+		sum += chance[i];
+	}
+	for (int i = 0; i < 16; i++) {
+		chance[i] = sum > 0.0001 ? 0.5 / 16.0 + 0.5 * chance[i] / sum : 1.0 / 16.0;
+	}
+
+	// The same spiral of points the uniform gather uses. When guided, the spiral
+	// is turned and slid by new random amounts every frame: the guide is made
+	// from earlier rays, and must not line up with where this frame's rays go.
+	// (A guide that does would shift the average brightness.)
+	int k = cell.y * 4 + cell.x;
+	float turn = fract(52.9829189 * fract(dot(vec2(probe), vec2(0.06711056, 0.00583715)))) + gather_frame * 0.125;
+	float slide = 0.5;
+	if (guided) {
+		turn = random_float(uvec3(probe, ray_seed));
+		slide = random_float(uvec3(probe.yx, ray_seed + 7919u));
+	}
+	vec2 u = vec2((float(k) + slide) / 16.0, min(fract(turn + float(k) * 0.381966), 0.99999));
+
+	// Warp the point by the bin chances: first pick a row, then a bin in it.
+	// Neighboring points stay neighbors, so the rays stay well spread.
+	int row = 0;
+	float below = 0.0;
+	float share = 0.0;
+	for (int r = 0; r < 4; r++) {
+		row = r;
+		share = chance[r * 4] + chance[r * 4 + 1] + chance[r * 4 + 2] + chance[r * 4 + 3];
+		if (u.x < below + share || r == 3) {
+			break;
+		}
+		below += share;
+	}
+	float a = (float(row) + clamp((u.x - below) / share, 0.0, 0.99999)) / 4.0;
+	int col = 0;
+	float left = 0.0;
+	float part = 0.0;
+	for (int c = 0; c < 4; c++) {
+		col = c;
+		part = chance[row * 4 + c] / share;
+		if (u.y < left + part || c == 3) {
+			break;
+		}
+		left += part;
+	}
+	float b = (float(col) + clamp((u.y - left) / part, 0.0, 0.99999)) / 4.0;
+	float weight = 1.0 / (16.0 * chance[row * 4 + col]);
+
+	vec3 t, bt;
+	probe_basis(n, t, bt);
+	float q = sqrt(a);
+	float around = b * 6.2831853;
+	vec3 rd = (t * cos(around) + bt * sin(around)) * q + n * sqrt(1.0 - a);
+	vec4 light = trace_ray(here.xyz + n * (0.01 + 0.002 * here.w), rd);
+	frag = vec4(light.rgb, light.a > 0.0 ? weight : -weight);
+	frag_x = vec4(rd, float(row * 4 + col));
+}
+
+// Adds up a probe's weighted rays into its coefficients.
+void integrate_probe() {
+	ivec2 probe = ivec2(gl_FragCoord.xy);
+	highp vec4 here;
+	vec3 n;
+	frag = vec4(0.0);
+	frag_x = vec4(0.0);
+	frag_y = vec4(0.0);
+	frag_z = vec4(0.0);
+	if (!probe_surface(probe, here, n)) {
+		return;
+	}
+	float missed = 0.0;
+	for (int k = 0; k < 16; k++) {
+		ivec2 at = probe * 4 + ivec2(k % 4, k / 4);
+		vec4 ray = texelFetch(ray_light, at, 0);
+		vec3 rd = texelFetch(ray_dir, at, 0).rgb;
+		vec3 light = ray.rgb * abs(ray.a);
+		frag.rgb += light;
+		missed += max(-ray.a, 0.0);
+		frag_x.rgb += light * rd.x;
+		frag_y.rgb += light * rd.y;
+		frag_z.rgb += light * rd.z;
+	}
+	frag.rgb /= 16.0;
+	// Counting misses keeps this exactly 1 when every ray hits.
+	frag.a = 1.0 - missed / 16.0;
+	finish_probe(n, here.xyz, 16.0);
+}
+
+// Updates one direction bin of a probe's guide from the rays that fell in it.
+void update_guide() {
+	ivec2 px = ivec2(gl_FragCoord.xy);
+	ivec2 probe = px / 4;
+	int bin = (px.y - probe.y * 4) * 4 + px.x - probe.x * 4;
+	highp vec4 here;
+	vec3 n;
+	frag = vec4(0.0);
+	if (!probe_surface(probe, here, n)) {
+		return;
+	}
+	float total = 0.0;
+	float count = 0.0;
+	float all_total = 0.0;
+	float all_count = 0.0;
+	for (int k = 0; k < 16; k++) {
+		ivec2 at = probe * 4 + ivec2(k % 4, k / 4);
+		vec4 ray = texelFetch(ray_light, at, 0);
+		if (ray.a <= 0.0) {
+			continue; // Missed: nothing known about this direction.
+		}
+		float lum = dot(ray.rgb, vec3(0.2126, 0.7152, 0.0722));
+		all_total += lum;
+		all_count += 1.0;
+		if (int(texelFetch(ray_dir, at, 0).a + 0.5) == bin) {
+			total += lum;
+			count += 1.0;
+		}
+	}
+	float old = -1.0;
+	ivec2 old_probe;
+	if (guide_valid == 1 && history_probe(here.xyz, old_probe)) {
+		old = texelFetch(guide_history, old_probe * 4 + px - probe * 4, 0).r;
+	}
+	float value = old >= 0.0 ? old : all_total / max(all_count, 1.0);
+	if (count > 0.0) {
+		value = old >= 0.0 ? mix(old, total / count, 0.2) : total / count;
+	}
+	frag = vec4(value);
+}
+
+// Averages each probe with neighbors on the same plane. The input is never fed
+// back into itself, so the blur does not grow over frames.
+void filter_probes() {
+	ivec2 size = textureSize(current_color, 0);
+	ivec2 count = (size + 3) / 4;
+	ivec2 probe = ivec2(gl_FragCoord.xy) - ivec2(0, size.y + coefficient * count.y);
+	frag = texelFetch(raw_history, ivec3(probe, coefficient), 0);
+	highp vec4 here;
+	vec3 n;
+	if (probe_filter == 0 || !probe_surface(probe, here, n)) {
+		return;
+	}
+	vec4 sum = vec4(0.0);
+	float total = 0.0;
+	for (int y = -2; y <= 2; y++) {
+		for (int x = -2; x <= 2; x++) {
+			ivec2 q = probe + ivec2(x, y);
+			highp vec4 there;
+			vec3 m;
+			if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, count)) || !probe_surface(q, there, m)) {
+				continue;
+			}
+			// Distance from this surface's plane, relative to view depth.
+			highp float off = abs(dot(there.xyz - here.xyz, n)) / here.w;
+			float facing = max(dot(n, m), 0.0);
+			float w = exp(-float(x * x + y * y) / 4.0) * exp(-off * 200.0) * pow(facing, 8.0);
+			sum += texelFetch(raw_history, ivec3(q, coefficient), 0) * w;
+			total += w;
+		}
+	}
+	if (total > 0.0) {
+		frag = sum / total;
+	}
+}
+
+void main() {
+	ivec2 px = ivec2(gl_FragCoord.xy);
+	if (copy_only == 4) {
+		trace_guided();
+		return;
+	}
+	if (copy_only == 5) {
+		integrate_probe();
+		return;
+	}
+	if (copy_only == 6) {
+		update_guide();
+		return;
+	}
+	if (copy_only == 3) {
+		filter_probes();
+		return;
+	}
+	if (copy_only == 2) {
+		gather();
+		return;
+	}
+	if (copy_only == 1) {
+		frag = vec4(texelFetch(history, px, 0).rgb, 1.0);
+		return;
+	}
+	vec2 size = vec2(textureSize(current_color, 0));
+	vec2 uv = gl_FragCoord.xy / size;
+	highp float depth = texelFetch(current_depth, px, 0).r;
+	highp vec4 world = inv_view_proj * vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
+	world /= world.w;
+	highp float view_w = (view_proj * world).w;
+	vec3 color = texelFetch(current_color, px, 0).rgb;
+	frag = vec4(color, view_w);
+	highp vec4 prev = prev_view_proj * world;
+	if (history_valid == 0 || depth >= 1.0 || prev.w <= 0.0) {
+		return;
+	}
+	vec2 prev_uv = prev.xy / prev.w * 0.5 + 0.5;
+	if (any(lessThan(prev_uv, vec2(0.0))) || any(greaterThan(prev_uv, vec2(1.0)))) {
+		return;
+	}
+	// The rows above the image hold the screen probes.
+	float rows = float(textureSize(history, 0).y);
+	vec4 old = texture(history, vec2(prev_uv.x, min(prev_uv.y * size.y, size.y - 0.5) / rows));
+	// Something else was here last frame.
+	if (abs(old.a - prev.w) > 0.05 * prev.w) {
+		return;
+	}
+	// Limit history to nearby current colors to stop trails.
+	vec3 lo = color;
+	vec3 hi = color;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec3 c = texelFetch(current_color, clamp(px + ivec2(x, y), ivec2(0), ivec2(size) - 1), 0).rgb;
+			lo = min(lo, c);
+			hi = max(hi, c);
+		}
+	}
+	frag.rgb = mix(color, clamp(old.rgb, lo, hi), 0.9);
+}
+)";
+
+static GLuint rtgi_compile(GLenum p_type, const char *p_source, const char *p_shared = "") {
+#ifdef GLES_OVER_GL
+	const char *src[3] = { "#version 330\n", p_shared, p_source };
+#else
+	const char *src[3] = { "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n", p_shared, p_source };
+#endif
+	GLuint shader = glCreateShader(p_type);
+	glShaderSource(shader, 3, src, nullptr);
+	glCompileShader(shader);
+	GLint ok = 0;
+	glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+	if (!ok) {
+		char log[1024];
+		glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+		ERR_PRINT(String("RTGI temporal shader: ") + log);
+	}
+	return shader;
+}
+
+// Ray atlas and direction guides, made the first time importance sampling runs.
+void RasterizerSceneGLES3::_rtgi_create_importance_buffers(RasterizerStorageGLES3::RenderTarget *rt, int p_probes_w, int p_probes_h) {
+	glActiveTexture(GL_TEXTURE6);
+	auto make = [&](GLuint p_tex, GLint p_format, GLenum p_layout) {
+		glBindTexture(GL_TEXTURE_2D, p_tex);
+		glTexImage2D(GL_TEXTURE_2D, 0, p_format, p_probes_w * 4, p_probes_h * 4, 0, p_layout, GL_HALF_FLOAT, nullptr);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	};
+	glGenTextures(2, rt->rtgi_ray_tex);
+	glGenFramebuffers(1, &rt->rtgi_ray_fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_ray_fbo);
+	const GLenum outputs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+	for (int i = 0; i < 2; i++) {
+		make(rt->rtgi_ray_tex[i], GL_RGBA16F, GL_RGBA);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, outputs[i], GL_TEXTURE_2D, rt->rtgi_ray_tex[i], 0);
+	}
+	glDrawBuffers(2, outputs);
+	glGenTextures(2, rt->rtgi_guide_tex);
+	glGenFramebuffers(2, rt->rtgi_guide_fbo);
+	for (int i = 0; i < 2; i++) {
+		make(rt->rtgi_guide_tex[i], GL_R16F, GL_RED);
+		glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_guide_fbo[i]);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rt->rtgi_guide_tex[i], 0);
+	}
+	rt->rtgi_guide_frame = 0;
+}
+
+void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
+	RasterizerStorageGLES3::RenderTarget *rt = storage->frame.current_rt;
+	if (!rtgi_temporal_program) {
+		GLuint vs = rtgi_compile(GL_VERTEX_SHADER, rtgi_temporal_vertex);
+		GLuint fs = rtgi_compile(GL_FRAGMENT_SHADER, rtgi_temporal_fragment, rtgi_shared_glsl);
+		rtgi_temporal_program = glCreateProgram();
+		glAttachShader(rtgi_temporal_program, vs);
+		glAttachShader(rtgi_temporal_program, fs);
+		glLinkProgram(rtgi_temporal_program);
+		glDeleteShader(vs);
+		glDeleteShader(fs);
+	}
+	GLint linked = 0;
+	glGetProgramiv(rtgi_temporal_program, GL_LINK_STATUS, &linked);
+	if (!linked) {
+		return;
+	}
+	if (rt->rtgi_width != rt->width || rt->rtgi_height != rt->height) {
+		if (!rt->rtgi_tex[0]) {
+			glGenTextures(2, rt->rtgi_tex);
+			glGenFramebuffers(2, rt->rtgi_fbo);
+		}
+		glActiveTexture(GL_TEXTURE0);
+		for (int i = 0; i < 2; i++) {
+			glBindTexture(GL_TEXTURE_2D, rt->rtgi_tex[i]);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, rt->width, rt->height + (rt->height + 3) / 4 * 4, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_fbo[i]);
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rt->rtgi_tex[i], 0);
+		}
+		if (!rt->rtgi_raw_tex[0]) {
+			glGenTextures(2, rt->rtgi_raw_tex);
+			glGenFramebuffers(2, rt->rtgi_raw_fbo);
+		}
+		for (int i = 0; i < 2; i++) {
+			glBindTexture(GL_TEXTURE_2D_ARRAY, rt->rtgi_raw_tex[i]);
+			glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA16F, (rt->width + 3) / 4, (rt->height + 3) / 4, 4, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+			glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_raw_fbo[i]);
+			GLenum outputs[4];
+			for (int c = 0; c < 4; c++) {
+				outputs[c] = GL_COLOR_ATTACHMENT0 + c;
+				glFramebufferTextureLayer(GL_FRAMEBUFFER, outputs[c], rt->rtgi_raw_tex[i], 0, c);
+			}
+			glDrawBuffers(4, outputs);
+		}
+		storage->_rtgi_free_importance_buffers(rt);
+		rt->rtgi_width = rt->width;
+		rt->rtgi_height = rt->height;
+		rt->rtgi_last_frame = 0;
+	}
+
+	bool valid = rt->rtgi_last_frame != 0 && storage->frame.count - rt->rtgi_last_frame <= 1;
+	int cur = rt->rtgi_index ^ 1;
+	GLuint p = rtgi_temporal_program;
+	glUseProgram(p);
+	glUniform1i(glGetUniformLocation(p, "current_color"), 0);
+	glUniform1i(glGetUniformLocation(p, "current_depth"), 1);
+	glUniform1i(glGetUniformLocation(p, "history"), 2);
+	glUniform1i(glGetUniformLocation(p, "rtgi_scene"), 3);
+	glUniform1i(glGetUniformLocation(p, "rtgi_probes"), 4);
+	glUniform1i(glGetUniformLocation(p, "raw_history"), 5);
+	glUniform1i(glGetUniformLocation(p, "ray_light"), 6);
+	glUniform1i(glGetUniformLocation(p, "ray_dir"), 7);
+	glUniform1i(glGetUniformLocation(p, "guide_history"), 8);
+	glUniform1i(glGetUniformLocation(p, "history_valid"), valid);
+	glUniform1i(glGetUniformLocation(p, "copy_only"), 0);
+	const CameraMatrix inv = rtgi_view_proj.inverse();
+	glUniformMatrix4fv(glGetUniformLocation(p, "inv_view_proj"), 1, GL_FALSE, (const GLfloat *)inv.matrix);
+	glUniformMatrix4fv(glGetUniformLocation(p, "view_proj"), 1, GL_FALSE, (const GLfloat *)rtgi_view_proj.matrix);
+	glUniformMatrix4fv(glGetUniformLocation(p, "prev_view_proj"), 1, GL_FALSE, (const GLfloat *)rt->rtgi_prev_view_proj.matrix);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, rt->effects.mip_maps[0].color);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, rt->depth);
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D, rt->rtgi_tex[rt->rtgi_index]);
+	glViewport(0, 0, rt->width, rt->height);
+	glBindVertexArray(storage->resources.quadie_array);
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_fbo[cur]);
+	glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+
+	// Copy the result back, keeping the frame's alpha.
+	glBindTexture(GL_TEXTURE_2D, rt->rtgi_tex[cur]);
+	glUniform1i(glGetUniformLocation(p, "copy_only"), 1);
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->effects.mip_maps[0].sizes[0].fbo);
+	glColorMask(1, 1, 1, 0);
+	glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+	glColorMask(1, 1, 1, 1);
+
+	// Screen probes for the next frame, traced against this one.
+	glUniform1i(glGetUniformLocation(p, "copy_only"), 2);
+	glUniform1i(glGetUniformLocation(p, "gather_rays"), bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_gather")) ? 16 : 0);
+	glUniform1f(glGetUniformLocation(p, "gather_reach"), rtgi_gather_reach);
+	glUniform1f(glGetUniformLocation(p, "gather_frame"), float(storage->frame.count % 8));
+	// The same scene, probes and lights the surfaces are shaded with.
+	RasterizerStorageGLES3::Texture *scene_tex = storage->texture_owner.getornull(env->rtgi_scene_data);
+	RasterizerStorageGLES3::Texture *probe_tex = storage->texture_owner.getornull(env->rtgi_probes);
+	bool world = scene_tex && probe_tex && bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_world_rays"));
+	glUniform1i(glGetUniformLocation(p, "world_rays"), world);
+	if (world) {
+		glActiveTexture(GL_TEXTURE3);
+		glBindTexture(GL_TEXTURE_2D, scene_tex->get_ptr()->tex_id);
+		glActiveTexture(GL_TEXTURE4);
+		glBindTexture(GL_TEXTURE_2D, probe_tex->get_ptr()->tex_id);
+		PoolVector<Vector3>::Read v = env->rtgi_params.read();
+		glUniform3fv(glGetUniformLocation(p, "rtgi_counts"), 1, &v[0].x);
+		glUniform1f(glGetUniformLocation(p, "rtgi_spacing"), v[1].x);
+		glUniform1f(glGetUniformLocation(p, "rtgi_cascades"), v[1].y);
+		glUniform1f(glGetUniformLocation(p, "rtgi_normal_bias"), v[1].z);
+		glUniform1f(glGetUniformLocation(p, "rtgi_energy"), v[2].x);
+		glUniform2f(glGetUniformLocation(p, "rtgi_ranges"), v[2].y, v[2].z);
+		glUniform3fv(glGetUniformLocation(p, "rtgi_origin0"), 1, &v[4].x);
+		glUniform3fv(glGetUniformLocation(p, "rtgi_origin1"), 1, &v[5].x);
+		glUniform3fv(glGetUniformLocation(p, "rtgi_origin2"), 1, &v[6].x);
+		glUniform3fv(glGetUniformLocation(p, "rtgi_origin3"), 1, &v[7].x);
+		int lights = (env->rtgi_params.size() - 8) / 5;
+		glUniform1i(glGetUniformLocation(p, "rtgi_light_count"), lights);
+		if (lights > 0) {
+			glUniform3fv(glGetUniformLocation(p, "rtgi_lights"), lights * 5, &v[8].x);
+		}
+	}
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, rt->effects.mip_maps[0].color);
+	glActiveTexture(GL_TEXTURE2);
+	glBindTexture(GL_TEXTURE_2D, rt->rtgi_tex[rt->rtgi_index]);
+	// Units 5 to 8 are free in this pass; they are rebound by whoever uses them next.
+	glUniform1i(glGetUniformLocation(p, "directional"), bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_directional")));
+	glActiveTexture(GL_TEXTURE5);
+	glBindTexture(GL_TEXTURE_2D_ARRAY, rt->rtgi_raw_tex[rt->rtgi_index]);
+	const int probes_w = (rt->width + 3) / 4;
+	const int probes_h = (rt->height + 3) / 4;
+	const bool importance = bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_gather")) && bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_importance_sampling"));
+	if (importance) {
+		if (!rt->rtgi_ray_fbo) {
+			_rtgi_create_importance_buffers(rt, probes_w, probes_h);
+		}
+		// The guide is usable only if it was written by the previous frame.
+		glUniform1i(glGetUniformLocation(p, "guide_valid"), valid && rt->rtgi_guide_frame == rt->rtgi_last_frame);
+		glUniform1ui(glGetUniformLocation(p, "ray_seed"), uint32_t(storage->frame.count));
+		glActiveTexture(GL_TEXTURE8);
+		glBindTexture(GL_TEXTURE_2D, rt->rtgi_guide_tex[rt->rtgi_index]);
+
+		// One ray per texel.
+		for (int i = 0; i < 2; i++) {
+			glActiveTexture(GL_TEXTURE6 + i);
+			glBindTexture(GL_TEXTURE_2D, 0);
+		}
+		glUniform1i(glGetUniformLocation(p, "copy_only"), 4);
+		glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_ray_fbo);
+		glViewport(0, 0, probes_w * 4, probes_h * 4);
+		glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+
+		for (int i = 0; i < 2; i++) {
+			glActiveTexture(GL_TEXTURE6 + i);
+			glBindTexture(GL_TEXTURE_2D, rt->rtgi_ray_tex[i]);
+		}
+		glUniform1i(glGetUniformLocation(p, "copy_only"), 6);
+		glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_guide_fbo[cur]);
+		glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+		rt->rtgi_guide_frame = storage->frame.count;
+
+		glUniform1i(glGetUniformLocation(p, "copy_only"), 5);
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_raw_fbo[cur]);
+	glViewport(0, 0, probes_w, probes_h);
+	glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+
+	// Filtered copy for shading.
+	glUniform1i(glGetUniformLocation(p, "copy_only"), 3);
+	glUniform1i(glGetUniformLocation(p, "probe_filter"), bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_filter")));
+	glBindTexture(GL_TEXTURE_2D_ARRAY, rt->rtgi_raw_tex[cur]);
+	glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_fbo[cur]);
+	for (int c = 0; c < 4; c++) {
+		glUniform1i(glGetUniformLocation(p, "coefficient"), c);
+		glViewport(0, rt->height + c * ((rt->height + 3) / 4), (rt->width + 3) / 4, (rt->height + 3) / 4);
+		glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+	}
+	glViewport(0, 0, rt->width, rt->height);
+	glBindVertexArray(0);
+	glActiveTexture(GL_TEXTURE0);
+
+	rt->rtgi_index = cur;
+	rt->rtgi_prev_view_proj = rtgi_view_proj;
+	rt->rtgi_last_frame = storage->frame.count;
+}
+
 void RasterizerSceneGLES3::_post_process(Environment *env, const CameraMatrix &p_cam_projection) {
 	//copy to front buffer
 
@@ -3598,6 +4346,10 @@ void RasterizerSceneGLES3::_post_process(Environment *env, const CameraMatrix &p
 
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+	}
+
+	if (rtgi_temporal_apply) {
+		_rtgi_temporal_resolve(env);
 	}
 
 	if ((!env || storage->frame.current_rt->width < 4 || storage->frame.current_rt->height < 4) && !storage->frame.current_rt->use_fxaa && !storage->frame.current_rt->use_debanding && storage->frame.current_rt->sharpen_intensity < 0.001) { //no post process on small render targets
@@ -4157,6 +4909,7 @@ void RasterizerSceneGLES3::render_scene(const Transform &p_cam_transform, const 
 		state.ubo_data.screen_pixel_size[1] = 1.0 / viewport_height_pixels;
 	}
 
+	current_env = env;
 	_setup_environment(env, p_cam_projection, p_cam_transform, p_eye, p_reflection_probe.is_valid());
 
 	bool fb_cleared = false;
@@ -4620,7 +5373,12 @@ void RasterizerSceneGLES3::render_scene(const Transform &p_cam_transform, const 
 		return;
 	}
 
-	if (env && (env->dof_blur_far_enabled || env->dof_blur_near_enabled) && storage->frame.current_rt && storage->frame.current_rt->buffers.active) {
+	rtgi_temporal_apply = env && env->rtgi_enabled && !p_cam_ortogonal && p_eye == 0 && storage->frame.current_rt && storage->frame.current_rt->width >= 4 && bool(GLOBAL_GET("rendering/quality/rtgi/temporal_denoise"));
+	if (rtgi_temporal_apply) {
+		rtgi_view_proj = p_cam_projection * CameraMatrix(p_cam_transform.affine_inverse());
+	}
+
+	if (env && (env->dof_blur_far_enabled || env->dof_blur_near_enabled || rtgi_temporal_apply) && storage->frame.current_rt && storage->frame.current_rt->buffers.active) {
 		_prepare_depth_texture();
 	}
 	_post_process(env, p_cam_projection);
@@ -4887,6 +5645,7 @@ void RasterizerSceneGLES3::render_shadow(RID p_light, RID p_shadow_atlas, int p_
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
 	}
 
+	current_env = nullptr;
 	_setup_environment(nullptr, light_projection, light_transform);
 
 	state.scene_shader.set_conditional(SceneShaderGLES3::RENDER_DEPTH, true);
@@ -5013,6 +5772,13 @@ void RasterizerSceneGLES3::set_debug_draw_mode(VS::ViewportDebugDraw p_debug_dra
 }
 
 void RasterizerSceneGLES3::initialize() {
+	GLOBAL_DEF("rendering/quality/rtgi/temporal_denoise", true);
+	GLOBAL_DEF("rendering/quality/rtgi/screen_traces", true);
+	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_gather", true);
+	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_filter", true);
+	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_directional", true);
+	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_importance_sampling", true);
+	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_world_rays", true);
 	render_pass = 0;
 
 	state.scene_shader.init();

@@ -362,6 +362,9 @@ public:
 
 	/* ENVIRONMENT API */
 
+	struct Environment;
+	Environment *current_env = nullptr;
+
 	struct Environment : public RID_Data {
 		VS::EnvironmentBG bg_mode;
 
@@ -378,6 +381,11 @@ public:
 		Color ambient_color;
 		float ambient_energy;
 		float ambient_sky_contribution;
+
+		bool rtgi_enabled = false;
+		RID rtgi_probes;
+		RID rtgi_scene_data;
+		PoolVector<Vector3> rtgi_params;
 
 		int canvas_max_layer;
 
@@ -561,6 +569,7 @@ public:
 
 	virtual void environment_set_fog(RID p_env, bool p_enable, const Color &p_color, const Color &p_sun_color, float p_sun_amount);
 	virtual void environment_set_fog_depth(RID p_env, bool p_enable, float p_depth_begin, float p_depth_end, float p_depth_curve, bool p_transmit, float p_transmit_curve);
+	virtual void environment_set_rtgi(RID p_env, bool p_enable, RID p_probes, RID p_scene_data, const PoolVector<Vector3> &p_params);
 	virtual void environment_set_fog_height(RID p_env, bool p_enable, float p_min_height, float p_max_height, float p_height_curve);
 
 	virtual bool is_environment(RID p_env);
@@ -851,6 +860,14 @@ public:
 	void _blur_effect_buffer();
 	void _render_mrts(Environment *env, const CameraMatrix &p_cam_projection);
 	void _post_process(Environment *env, const CameraMatrix &p_cam_projection);
+
+	GLuint rtgi_temporal_program = 0;
+	bool rtgi_temporal_apply = false;
+	uint32_t rtgi_frame_index = 0;
+	CameraMatrix rtgi_view_proj;
+	float rtgi_gather_reach = 3.0;
+	void _rtgi_create_importance_buffers(RasterizerStorageGLES3::RenderTarget *rt, int p_probes_w, int p_probes_h);
+	void _rtgi_temporal_resolve(Environment *env);
 
 	void _prepare_depth_texture();
 	void _bind_depth_texture();

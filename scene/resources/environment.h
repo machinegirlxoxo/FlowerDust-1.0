@@ -123,6 +123,24 @@ private:
 	float ssr_depth_tolerance;
 	bool ssr_roughness;
 
+	bool rtgi_enabled = false;
+	float rtgi_full_distance = 10.0;
+	float rtgi_max_distance = 40.0;
+	float rtgi_probe_spacing = 1.0;
+	int rtgi_rays_per_probe = 64;
+	float rtgi_energy = 1.0;
+	float rtgi_bounce = 0.9;
+	float rtgi_hysteresis = 0.95;
+	float rtgi_normal_bias = 0.25;
+	bool rtgi_ray_traced_shadows = true;
+	bool rtgi_probe_visibility_rays = true;
+	bool rtgi_reflections = true;
+	float rtgi_reflection_max_roughness = 0.4;
+	Color rtgi_sky_color = Color(0.5, 0.65, 0.9);
+	float rtgi_sky_energy = 1.0;
+	uint32_t rtgi_revision = 0;
+	static int rtgi_enabled_count;
+
 	bool ssao_enabled;
 	float ssao_radius;
 	float ssao_intensity;
@@ -267,6 +285,34 @@ public:
 
 	void set_ssr_rough(bool p_enable);
 	bool is_ssr_rough() const;
+
+#define RTGI_PARAM(m_type, m_name) \
+	void set_rtgi_##m_name(m_type p_value) {   \
+		rtgi_##m_name = p_value;               \
+		rtgi_revision++;                       \
+	}                                          \
+	m_type get_rtgi_##m_name() const { return rtgi_##m_name; }
+
+	void set_rtgi_enabled(bool p_enable);
+	bool is_rtgi_enabled() const { return rtgi_enabled; }
+	RTGI_PARAM(float, full_distance)
+	RTGI_PARAM(float, max_distance)
+	RTGI_PARAM(float, probe_spacing)
+	RTGI_PARAM(int, rays_per_probe)
+	RTGI_PARAM(float, energy)
+	RTGI_PARAM(float, bounce)
+	RTGI_PARAM(float, hysteresis)
+	RTGI_PARAM(float, normal_bias)
+	RTGI_PARAM(bool, ray_traced_shadows)
+	RTGI_PARAM(bool, probe_visibility_rays)
+	RTGI_PARAM(bool, reflections)
+	RTGI_PARAM(float, reflection_max_roughness)
+	RTGI_PARAM(Color, sky_color)
+	RTGI_PARAM(float, sky_energy)
+#undef RTGI_PARAM
+	uint32_t get_rtgi_revision() const { return rtgi_revision; }
+	// Lets the renderer skip all GI work while no environment asks for it.
+	static int get_rtgi_enabled_count() { return rtgi_enabled_count; }
 
 	void set_ssao_enabled(bool p_enable);
 	bool is_ssao_enabled() const;

@@ -6813,7 +6813,28 @@ void RasterizerStorageGLES3::instance_remove_dependency(RID p_base, RasterizerSc
 
 /* RENDER TARGET */
 
+void RasterizerStorageGLES3::_rtgi_free_importance_buffers(RenderTarget *rt) {
+	if (!rt->rtgi_ray_fbo) {
+		return;
+	}
+	glDeleteFramebuffers(1, &rt->rtgi_ray_fbo);
+	glDeleteTextures(2, rt->rtgi_ray_tex);
+	glDeleteFramebuffers(2, rt->rtgi_guide_fbo);
+	glDeleteTextures(2, rt->rtgi_guide_tex);
+	rt->rtgi_ray_fbo = 0;
+}
+
 void RasterizerStorageGLES3::_render_target_clear(RenderTarget *rt) {
+	_rtgi_free_importance_buffers(rt);
+	if (rt->rtgi_tex[0]) {
+		glDeleteFramebuffers(2, rt->rtgi_fbo);
+		glDeleteTextures(2, rt->rtgi_tex);
+		glDeleteFramebuffers(2, rt->rtgi_raw_fbo);
+		glDeleteTextures(2, rt->rtgi_raw_tex);
+		rt->rtgi_tex[0] = rt->rtgi_tex[1] = 0;
+		rt->rtgi_raw_tex[0] = rt->rtgi_raw_tex[1] = 0;
+		rt->rtgi_width = rt->rtgi_height = 0;
+	}
 	if (rt->fbo) {
 		glDeleteFramebuffers(1, &rt->fbo);
 		glDeleteTextures(1, &rt->color);

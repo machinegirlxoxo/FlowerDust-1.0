@@ -77,6 +77,12 @@ void main() {
 
 	float sum = texelFetch(source_ssao, ssC, 0).r;
 
+	float z_next = texelFetch(source_depth, min(ssC + axis, screen_size - ivec2(1)), 0).r * 2.0 - 1.0;
+	float z_prev = texelFetch(source_depth, max(ssC - axis, ivec2(0)), 0).r * 2.0 - 1.0;
+	z_next = 2.0 * camera_z_near * camera_z_far / (camera_z_far + camera_z_near - z_next * (camera_z_far - camera_z_near));
+	z_prev = 2.0 * camera_z_near * camera_z_far / (camera_z_far + camera_z_near - z_prev * (camera_z_far - camera_z_near));
+	float slope = abs(z_next - depth) < abs(depth - z_prev) ? z_next - depth : depth - z_prev;
+
 	// Base weight for depth falloff.  Increase this for more blurriness,
 	// decrease it for better edge discrimination
 	float BASE = gaussian[0];
@@ -104,7 +110,7 @@ void main() {
 			//weight *= max(0.0, dot(temp_normal, normal));
 
 			// range domain (the "bilateral" weight). As depth difference increases, decrease weight.
-			weight *= max(0.0, 1.0 - edge_sharpness * abs(temp_depth - depth));
+			weight *= max(0.0, 1.0 - 3.0 * edge_sharpness * abs(temp_depth - (depth + slope * float(r * filter_scale))));
 
 			sum += value * weight;
 			totalWeight += weight;

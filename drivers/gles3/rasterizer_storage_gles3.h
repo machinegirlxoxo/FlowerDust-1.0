@@ -1317,6 +1317,24 @@ public:
 	/* RENDER TARGET */
 
 	struct RenderTarget : public RID_Data {
+		// RTGI temporal history: color in rgb, view depth in alpha.
+		GLuint rtgi_tex[2] = { 0, 0 };
+		GLuint rtgi_fbo[2] = { 0, 0 };
+		// Unfiltered screen probes; the filtered ones live above the image.
+		GLuint rtgi_raw_tex[2] = { 0, 0 };
+		GLuint rtgi_raw_fbo[2] = { 0, 0 };
+		int rtgi_width = 0;
+		int rtgi_height = 0;
+		int rtgi_index = 0;
+		uint64_t rtgi_last_frame = 0;
+		// Screen probe importance sampling: rays (light, direction) and the
+		// per-probe guide of where light came from.
+		GLuint rtgi_ray_tex[2] = { 0, 0 };
+		GLuint rtgi_ray_fbo = 0;
+		GLuint rtgi_guide_tex[2] = { 0, 0 };
+		GLuint rtgi_guide_fbo[2] = { 0, 0 };
+		uint64_t rtgi_guide_frame = 0;
+		CameraMatrix rtgi_prev_view_proj;
 		GLuint fbo;
 		GLuint color;
 		GLuint depth;
@@ -1436,6 +1454,7 @@ public:
 
 	mutable RID_Owner<RenderTarget> render_target_owner;
 
+	void _rtgi_free_importance_buffers(RenderTarget *rt);
 	void _render_target_clear(RenderTarget *rt);
 	void _render_target_allocate(RenderTarget *rt);
 

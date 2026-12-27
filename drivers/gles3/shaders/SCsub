@@ -22,3 +22,16 @@ if "GLES3_GLSL" in env["BUILDERS"]:
     env.GLES3_GLSL("particles.glsl")
     env.GLES3_GLSL("lens_distorted.glsl")
     env.Depends(Glob("*.glsl.gen.h"), "#gles_builders.py")
+
+
+def make_rtgi_shared(target, source, env):
+    with open(str(source[0])) as f:
+        code = f.read().split("// RTGI_SHARED_BEGIN")[1].split("// RTGI_SHARED_END")[0]
+    # Bytes, not a string literal: MSVC limits the length of those.
+    # The scene shader declares camera_matrix in a block of its own.
+    data = ("uniform highp mat4 camera_matrix;\n" + code.split("\n", 1)[1]).encode("utf-8")
+    with open(str(target[0]), "w") as f:
+        f.write("static const char rtgi_shared_glsl[] = {%s,0};\n" % ",".join(str(b) for b in bytearray(data)))
+
+
+env.Command("rtgi_shared.gen.h", "scene.glsl", env.Action(make_rtgi_shared, "Generating $TARGET"))

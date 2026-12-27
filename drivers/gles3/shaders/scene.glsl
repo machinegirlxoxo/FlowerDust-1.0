@@ -1260,6 +1260,475 @@ LIGHT_SHADER_CODE
 #endif //defined(USE_LIGHT_SHADER_CODE)
 }
 
+// RTGI_SHARED_BEGIN (also built into the screen probe shader, see SCsub)
+uniform bool rtgi_probe_visibility;
+uniform bool rtgi_shadows;
+uniform highp sampler2D rtgi_scene; // texunit:-15
+// Full quality distance and maximum distance.
+uniform highp vec2 rtgi_ranges;
+
+vec4 rtgi_data(int i) {
+	return texelFetch(rtgi_scene, ivec2(i % 1024, i / 1024), 0);
+}
+
+// Walks the top level tree in world space, then each mesh's tree in its own
+// space. Returns true on a hit, with the texels of the triangle and instance.
+bool rtgi_trace(highp vec3 ro, highp vec3 rd, highp float tmax, highp float tmin, bool any_hit, bool shadow_only, out highp float t_hit, out int tri_hit, out int inst_hit) {
+	vec4 header = rtgi_data(0);
+	int top_count = int(header.x);
+	int inst_start = int(header.y);
+	int node_start = int(header.z);
+	int tri_start = int(header.w);
+	highp vec3 inv = 1.0 / (rd + vec3(1e-9));
+	t_hit = tmax;
+	tri_hit = -1;
+	inst_hit = -1;
+	int n = 0;
+	while (n < top_count) {
+		vec4 a = rtgi_data(1 + n * 2);
+		vec4 b = rtgi_data(2 + n * 2);
+		highp vec3 t0 = (a.xyz - ro) * inv;
+		highp vec3 t1 = (b.xyz - ro) * inv;
+		highp vec3 lo = min(t0, t1);
+		highp vec3 hi = max(t0, t1);
+		if (max(max(lo.x, lo.y), max(lo.z, 0.0)) > min(min(hi.x, hi.y), min(hi.z, t_hit))) {
+			n = int(a.w);
+			continue;
+		}
+		int leaf = int(b.w);
+		if (leaf == 0) {
+			n++;
+			continue;
+		}
+		for (int i = 0; i < leaf % 8; i++) {
+			int inst = inst_start + (leaf / 8 + i) * 4;
+			highp vec4 r0 = rtgi_data(inst);
+			highp vec4 r1 = rtgi_data(inst + 1);
+			highp vec4 r2 = rtgi_data(inst + 2);
+			vec4 info = rtgi_data(inst + 3);
+			highp vec3 o = vec3(dot(r0.xyz, ro) + r0.w, dot(r1.xyz, ro) + r1.w, dot(r2.xyz, ro) + r2.w);
+			highp vec3 d = vec3(dot(r0.xyz, rd), dot(r1.xyz, rd), dot(r2.xyz, rd));
+			highp vec3 d_inv = 1.0 / (d + vec3(1e-9));
+			int base_node = node_start + int(info.x);
+			int count = int(info.y);
+			int base_tri = tri_start + int(info.z);
+			int m = 0;
+			while (m < count) {
+				vec4 c = rtgi_data(base_node + m * 2);
+				vec4 e = rtgi_data(base_node + m * 2 + 1);
+				highp vec3 u0 = (c.xyz - o) * d_inv;
+				highp vec3 u1 = (e.xyz - o) * d_inv;
+				highp vec3 near = min(u0, u1);
+				highp vec3 far = max(u0, u1);
+				if (max(max(near.x, near.y), max(near.z, 0.0)) > min(min(far.x, far.y), min(far.z, t_hit))) {
+					m = int(c.w);
+					continue;
+				}
+				int tris = int(e.w);
+				if (tris == 0) {
+					m++;
+					continue;
+				}
+				for (int k = 0; k < tris % 8; k++) {
+					int base = base_tri + (tris / 8 + k) * 6;
+					highp vec3 e1 = rtgi_data(base + 1).xyz;
+					highp vec3 e2 = rtgi_data(base + 2).xyz;
+					highp vec3 p = cross(d, e2);
+					highp float det = dot(e1, p);
+					if (abs(det) < 1e-12) {
+						continue;
+					}
+					highp vec3 s = o - rtgi_data(base).xyz;
+					highp float u = dot(s, p) / det;
+					highp vec3 cr = cross(s, e1);
+					highp float v = dot(d, cr) / det;
+					// The small tolerance stops rays slipping between triangles.
+					if (u < -0.0001 || v < -0.0001 || u + v > 1.0001) {
+						continue;
+					}
+					highp float t = dot(e2, cr) / det;
+					// w is zero for geometry that casts no shadow.
+					if (t > tmin && t < t_hit && (!shadow_only || rtgi_data(base + 3).w > 0.5)) {
+						t_hit = t;
+						tri_hit = base;
+						inst_hit = inst;
+						if (any_hit) {
+							return true;
+						}
+					}
+				}
+				m = int(c.w);
+			}
+		}
+		n = int(a.w);
+	}
+	return tri_hit >= 0;
+}
+
+// World space face normal (unnormalized length and winding kept).
+vec3 rtgi_normal(int tri, int inst) {
+	highp vec3 n = cross(rtgi_data(tri + 2).xyz, rtgi_data(tri + 1).xyz);
+	return normalize(rtgi_data(inst).xyz * n.x + rtgi_data(inst + 1).xyz * n.y + rtgi_data(inst + 2).xyz * n.z);
+}
+
+// Albedo (slot 3) or emission (slot 4) of a triangle at a world position,
+// read from its texture if it has one.
+vec3 rtgi_material(int tri, int inst, highp vec3 pos, int slot) {
+	highp vec4 a = rtgi_data(tri);
+	highp vec4 b = rtgi_data(tri + 1);
+	highp vec4 c = rtgi_data(tri + 2);
+	highp vec4 value = rtgi_data(tri + slot);
+	highp float tile = slot == 3 ? c.w : value.w;
+	if (tile < 0.0) {
+		return value.rgb;
+	}
+	highp vec4 p = vec4(pos, 1.0);
+	highp vec3 local = vec3(dot(rtgi_data(inst), p), dot(rtgi_data(inst + 1), p), dot(rtgi_data(inst + 2), p)) - a.xyz;
+	highp float d00 = dot(b.xyz, b.xyz);
+	highp float d01 = dot(b.xyz, c.xyz);
+	highp float d11 = dot(c.xyz, c.xyz);
+	highp float d20 = dot(local, b.xyz);
+	highp float d21 = dot(local, c.xyz);
+	highp float denom = d00 * d11 - d01 * d01;
+	highp float u = (d11 * d20 - d01 * d21) / denom;
+	highp float v = (d00 * d21 - d01 * d20) / denom;
+	highp vec4 uvs = rtgi_data(tri + 5);
+	highp vec2 uv = uvs.xy * (1.0 - u - v) + uvs.zw * u + vec2(a.w, b.w) * v;
+	// Bilinear filtering with repeat.
+	highp vec2 t = fract(uv) * 64.0 - 0.5;
+	ivec2 t0 = (ivec2(floor(t)) + 64) % 64;
+	ivec2 t1 = (t0 + 1) % 64;
+	highp vec2 f = fract(t);
+	int first = int(tile);
+	vec3 top = mix(rtgi_data(first + t0.y * 64 + t0.x).rgb, rtgi_data(first + t0.y * 64 + t1.x).rgb, f.x);
+	vec3 bottom = mix(rtgi_data(first + t1.y * 64 + t0.x).rgb, rtgi_data(first + t1.y * 64 + t1.x).rgb, f.x);
+	return mix(top, bottom, f.y);
+}
+
+// True if a shadow casting triangle lies between ro and ro + rd * tmax.
+bool rtgi_occluded(highp vec3 ro, highp vec3 rd, highp float tmax) {
+	highp float t;
+	int tri, inst;
+	return rtgi_trace(ro, rd, tmax, 0.001, true, true, t, tri, inst);
+}
+
+// Fraction of the hemisphere around n that reaches the sky, from five rays. Any
+// triangle blocks it, including ones that cast no shadow.
+float rtgi_sky_rays(highp vec3 pos, vec3 n) {
+	vec3 t = normalize(cross(abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), n));
+	vec3 bt = cross(n, t);
+	highp vec3 ro = pos + n * 0.01;
+	float open = 0.0;
+	for (int i = 0; i < 5; i++) {
+		vec3 side = i < 3 ? t : bt;
+		vec3 rd = i == 0 ? n : n * 0.5 + side * (i == 1 || i == 3 ? 0.866 : -0.866);
+		highp float ht;
+		int tri, inst;
+		if (!rtgi_trace(ro, rd, 100000.0, 0.001, true, false, ht, tri, inst)) {
+			open += i == 0 ? 1.0 : 0.5;
+		}
+	}
+	return open / 3.0;
+}
+
+// 1 up to the full quality distance plus `from` of the fade range, 0 past `to`.
+float rtgi_fade(float view_dist, float from, float to) {
+	float span = rtgi_ranges.y - rtgi_ranges.x;
+	return 1.0 - smoothstep(rtgi_ranges.x + span * from, rtgi_ranges.x + span * to, view_dist);
+}
+
+// View space in, 1.0 if the light is visible.
+float rtgi_light_visibility(vec3 pos, vec3 normal, vec3 to_light, float dist) {
+	float amount = rtgi_fade(length(pos), 0.0, 0.5);
+	if (amount <= 0.0) {
+		return 1.0;
+	}
+	vec3 rd = normalize(mat3(camera_matrix) * to_light);
+	vec3 n = normalize(mat3(camera_matrix) * normal);
+	vec3 ro = (camera_matrix * vec4(pos, 1.0)).xyz + n * 0.003;
+	return rtgi_occluded(ro, rd, dist - 0.01) ? 1.0 - amount : 1.0;
+}
+
+uniform bool rtgi_enabled;
+uniform mediump sampler2D rtgi_probes; // texunit:-14
+uniform highp vec3 rtgi_counts;
+uniform highp float rtgi_spacing;
+uniform highp float rtgi_cascades;
+uniform highp vec3 rtgi_origin0;
+uniform highp vec3 rtgi_origin1;
+uniform highp vec3 rtgi_origin2;
+uniform highp vec3 rtgi_origin3;
+uniform highp float rtgi_energy;
+uniform highp float rtgi_frame;
+uniform highp float rtgi_normal_bias;
+
+vec2 rtgi_oct(vec3 n) {
+	n /= abs(n.x) + abs(n.y) + abs(n.z);
+	vec2 s = vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+	return (n.z >= 0.0 ? n.xy : (vec2(1.0) - abs(n.yx)) * s) * 0.5 + 0.5;
+}
+
+vec3 rtgi_fetch(ivec2 corner, vec2 uv) {
+	vec2 f = fract(uv);
+	ivec2 t = corner + ivec2(floor(uv));
+	return mix(mix(texelFetch(rtgi_probes, t, 0).rgb, texelFetch(rtgi_probes, t + ivec2(1, 0), 0).rgb, f.x),
+			mix(texelFetch(rtgi_probes, t + ivec2(0, 1), 0).rgb, texelFetch(rtgi_probes, t + ivec2(1, 1), 0).rgb, f.x), f.y);
+}
+
+// Sky visibility from the last rtgi_irradiance call: x along the normal, y along
+// rtgi_sky_dir, which the caller sets.
+vec3 rtgi_sky_dir = vec3(0.0, 1.0, 0.0);
+vec2 rtgi_sky_seen = vec2(0.0);
+vec2 rtgi_cascade_sky = vec2(0.0);
+
+float rtgi_fetch_sky(ivec2 corner, vec2 uv) {
+	vec2 f = fract(uv);
+	ivec2 t = corner + ivec2(floor(uv));
+	float a = mix(mix(texelFetch(rtgi_probes, t, 0).a, texelFetch(rtgi_probes, t + ivec2(1, 0), 0).a, f.x),
+			mix(texelFetch(rtgi_probes, t + ivec2(0, 1), 0).a, texelFetch(rtgi_probes, t + ivec2(1, 1), 0).a, f.x), f.y);
+	return clamp(a - 1.0, 0.0, 1.0);
+}
+
+// Interpolates the eight probes of one cascade around a point. ray_amount blends
+// in per-pixel visibility rays; at 0 only the cheap stored distances are used.
+// Alpha is 0 if the cascade has no data here.
+vec4 rtgi_sample_cascade(int cascade, highp vec3 origin, highp float spacing, highp vec3 g, highp vec3 biased, highp vec3 pos, vec3 n, float ray_amount) {
+	highp vec3 cell = clamp(g, vec3(0.0), rtgi_counts - vec3(1.0));
+	highp vec3 base = min(floor(cell), rtgi_counts - vec3(2.0));
+	vec3 frac_pos = cell - base;
+	int cols = int(rtgi_counts.x);
+	int irr_h = int(rtgi_counts.y) * 8;
+	int block_y = cascade * int(rtgi_counts.y) * 24;
+	vec2 irr_uv = rtgi_oct(n) * 6.0 + 0.5;
+	vec3 sum = vec3(0.0);
+	float total = 0.0;
+	vec3 seen = vec3(0.0);
+	float seen_total = 0.0;
+	vec2 sky_uv = rtgi_oct(rtgi_sky_dir) * 6.0 + 0.5;
+	vec2 sky = vec2(0.0);
+	vec2 seen_sky = vec2(0.0);
+	for (int i = 0; i < 8; i++) {
+		vec3 o = vec3(float(i & 1), float((i >> 1) & 1), float((i >> 2) & 1));
+		vec3 tri = mix(vec3(1.0) - frac_pos, frac_pos, o);
+		float tri_weight = tri.x * tri.y * tri.z;
+		if (tri_weight < 0.002) {
+			continue; // Too little influence to be worth a ray.
+		}
+		highp vec3 index = origin + base + o;
+		// Probes keep their place in the atlas as the grid follows the camera.
+		ivec3 slot = ivec3(floor(mod(index + vec3(0.5), rtgi_counts)));
+		int tile_x = slot.x + slot.z * cols;
+		ivec2 irr_corner = ivec2(tile_x * 8, block_y + slot.y * 8);
+		if (texelFetch(rtgi_probes, irr_corner + ivec2(4), 0).a < 0.5) {
+			continue;
+		}
+		highp vec3 probe = (index + vec3(0.5)) * spacing;
+
+		vec3 from_probe = biased - probe;
+		float dist = max(length(from_probe), 0.0001);
+		float wrap = (dot(normalize(probe - pos), n) + 1.0) * 0.5;
+		float w = wrap * wrap * wrap + 0.01;
+
+		vec2 m = rtgi_fetch(ivec2(tile_x * 16, block_y + irr_h + slot.y * 16), rtgi_oct(from_probe / dist) * 14.0 + 0.5).rg;
+		if (dist > m.x - 0.05 * spacing) {
+			float variance = min(abs(m.y - m.x * m.x), 0.01 * spacing * spacing);
+			float d = dist - m.x + 0.05 * spacing;
+			float cheb = variance / (variance + d * d);
+			w *= max(cheb * cheb * cheb, 0.0001);
+		}
+		w = max(w, 0.000001);
+if (w < 0.2) w *= w * w * 25.0;
+w *= tri_weight + 0.001;
+		vec3 light = sqrt(max(rtgi_fetch(irr_corner, irr_uv), vec3(0.0))) * w;
+		vec2 open = vec2(rtgi_fetch_sky(irr_corner, irr_uv), rtgi_fetch_sky(irr_corner, sky_uv)) * w;
+		sum += light;
+		sky += open;
+		total += w;
+
+		if (ray_amount > 0.0) {
+			highp vec3 ro = pos + n * 0.01;
+			highp vec3 d = probe - ro;
+			highp float len = length(d);
+			if (len > 0.02) {
+				vec3 dir = d / len;
+				// A probe well below the surface needs no ray: it is hidden.
+				if (dot(dir, n) < -0.25 || rtgi_occluded(ro, dir, len - 0.02)) {
+					continue;
+				}
+			}
+			seen += light;
+			seen_sky += open;
+			seen_total += w;
+		}
+	}
+	if (total <= 0.0) {
+		return vec4(0.0);
+	}
+	sum /= total;
+	rtgi_cascade_sky = sky / total;
+	if (ray_amount > 0.0) {
+		rtgi_cascade_sky = mix(rtgi_cascade_sky, seen_total > 0.0 ? seen_sky / seen_total : vec2(0.0), ray_amount);
+		sum = mix(sum, seen_total > 0.0 ? seen / seen_total : vec3(0.0), ray_amount);
+	}
+	return vec4(sum * sum * rtgi_energy, 1.0);
+}
+
+// Uses the finest cascade covering the point, fading into the next at its edge.
+vec4 rtgi_irradiance(highp vec3 pos, vec3 n, vec3 to_eye, float view_dist) {
+	float ray_amount = rtgi_probe_visibility ? rtgi_fade(view_dist, 0.0, 0.35) : 0.0;
+	vec3 sum = vec3(0.0);
+	float cover = 0.0;
+	vec2 sky = vec2(0.0);
+	highp float spacing = rtgi_spacing;
+	for (int c = 0; c < int(rtgi_cascades); c++) {
+		highp vec3 origin = c == 0 ? rtgi_origin0 : (c == 1 ? rtgi_origin1 : (c == 2 ? rtgi_origin2 : rtgi_origin3));
+		highp vec3 biased = pos + (n * 0.8 + to_eye * 0.2) * rtgi_normal_bias * (spacing / rtgi_spacing);
+		highp vec3 g = biased / spacing - vec3(0.5) - origin;
+		vec3 inside = min(g, rtgi_counts - vec3(1.0) - g);
+		float share = (1.0 - cover) * clamp(min(inside.x, min(inside.y, inside.z)) + 0.5, 0.0, 1.0);
+		if (share > 0.001) {
+			vec4 s = rtgi_sample_cascade(c, origin, spacing, g, biased, pos, n, share > 0.02 ? ray_amount : 0.0);
+			sum += s.rgb * share * s.a;
+			sky += rtgi_cascade_sky * share * s.a;
+			cover += share * s.a;
+			if (cover > 0.999) {
+				break;
+			}
+		}
+		spacing *= 2.0;
+	}
+	rtgi_sky_seen = cover > 0.001 ? sky / cover : vec2(0.0);
+	return cover > 0.001 ? vec4(sum / cover, min(cover, 1.0)) : vec4(0.0);
+}
+
+uniform bool rtgi_screen_traces;
+uniform highp sampler2D rtgi_screen; // texunit:-16
+uniform highp mat4 rtgi_screen_matrix;
+uniform highp vec2 rtgi_screen_size;
+uniform bool rtgi_gather;
+
+// Blends the sixteen nearest screen probes that lie on the same surface.
+vec4 rtgi_screen_probes(highp vec3 pos, vec3 normal) {
+	highp vec4 clip = rtgi_screen_matrix * vec4(pos, 1.0);
+	if (!rtgi_gather || clip.w <= 0.0 || any(greaterThanEqual(abs(clip.xy), vec2(clip.w)))) {
+		return vec4(0.0);
+	}
+	ivec2 size = ivec2(rtgi_screen_size);
+	highp vec2 at = (clip.xy / clip.w * 0.5 + 0.5) * rtgi_screen_size / 4.0 - 0.5;
+	vec2 f = fract(at);
+	vec4 sum = vec4(0.0);
+	float total = 0.0;
+	for (int i = 0; i < 16; i++) {
+		ivec2 o = ivec2(i % 4, i / 4) - 1;
+		ivec2 probe = clamp(ivec2(floor(at)) + o, ivec2(0), (size + 3) / 4 - 1);
+		highp float depth = texelFetch(rtgi_screen, min(probe * 4 + 2, size - 1), 0).a;
+		vec2 b = max(vec2(0.0), 2.0 - abs(vec2(o) - f));
+		float w = b.x * b.y * exp(-abs(depth - clip.w) / (0.02 * clip.w));
+		ivec2 at_probe = probe + ivec2(0, size.y);
+		int rows = (size.y + 3) / 4;
+		vec4 light = texelFetch(rtgi_screen, at_probe, 0);
+		light.rgb += texelFetch(rtgi_screen, at_probe + ivec2(0, rows), 0).rgb * normal.x;
+		light.rgb += texelFetch(rtgi_screen, at_probe + ivec2(0, rows * 2), 0).rgb * normal.y;
+		light.rgb += texelFetch(rtgi_screen, at_probe + ivec2(0, rows * 3), 0).rgb * normal.z;
+		sum += light * w;
+		total += w;
+	}
+	// Fade out where no probe is on this surface.
+	sum.rgb = max(sum.rgb, vec3(0.0));
+	return total > 0.0 ? sum / total * min(total, 1.0) : vec4(0.0);
+}
+
+// Marches the ray through last frame's image (color, view depth in alpha).
+// On false the caller traces the BVH from the start of the ray instead.
+bool rtgi_screen_trace(highp vec3 ro, highp vec3 rd, highp float reach, out vec3 color, out highp float hit_t) {
+	if (!rtgi_screen_traces) {
+		return false;
+	}
+	ivec2 size = ivec2(rtgi_screen_size);
+	highp float before = 0.0;
+	for (int i = 1; i <= 12; i++) {
+		highp float f = float(i) / 12.0;
+		highp float t = reach * f * f;
+		highp vec4 clip = rtgi_screen_matrix * vec4(ro + rd * t, 1.0);
+		if (clip.w <= 0.05 || any(greaterThanEqual(abs(clip.xy), vec2(clip.w)))) {
+			return false;
+		}
+		ivec2 px = ivec2((clip.xy / clip.w * 0.5 + 0.5) * vec2(size));
+		vec4 seen = texelFetch(rtgi_screen, px, 0);
+		highp float behind = clip.w - seen.a;
+		if (behind > 0.02 + 0.002 * clip.w) {
+			// Far behind the visible surface: it hides what the ray does.
+			if (behind > 0.1 + (t - before) + 0.02 * clip.w) {
+				return false;
+			}
+			color = seen.rgb;
+			hit_t = t;
+			return true;
+		}
+		before = t;
+	}
+	return false;
+}
+
+uniform highp float rtgi_reflection_roughness;
+uniform int rtgi_light_count;
+uniform highp vec3 rtgi_lights[40];
+
+// Nearest triangle along the ray. Returns its texel index, or -1.
+int rtgi_closest(highp vec3 ro, highp vec3 rd, out highp float hit_t, out int inst) {
+	int tri;
+	rtgi_trace(ro, rd, 100000.0, 0.001, false, false, hit_t, tri, inst);
+	return tri;
+}
+
+// Light leaving the surface that a reflection ray lands on.
+vec3 rtgi_shade_hit(int base, int inst, highp vec3 pos, highp vec3 rd, vec3 fallback_ambient) {
+	vec3 n = rtgi_normal(base, inst);
+	bool back = dot(n, rd) > 0.0;
+	if (back) {
+		n = -n;
+	}
+	highp vec3 ro = pos + n * 0.005;
+	vec4 gi = vec4(0.0, 0.0, 0.0, 1.0);
+	if (!back) {
+		gi = rtgi_irradiance(pos, n, -rd, 1e6);
+	}
+	if (gi.a < 0.999 && any(greaterThan(fallback_ambient, vec3(0.0)))) {
+		fallback_ambient *= rtgi_sky_rays(pos, n);
+	}
+	vec3 light = mix(fallback_ambient, gi.rgb, gi.a);
+	for (int i = 0; i < rtgi_light_count; i++) {
+		highp vec3 rel = rtgi_lights[i * 5] - pos;
+		vec3 l = rtgi_lights[i * 5 + 1];
+		highp vec3 shape = rtgi_lights[i * 5 + 3]; // range, attenuation, type
+		highp float dist = 100000.0;
+		float att = 1.0;
+		if (shape.z > 0.5) {
+			dist = length(rel);
+			if (dist >= shape.x) {
+				continue;
+			}
+			vec3 to_light = rel / max(dist, 1e-5);
+			att = pow(max(1.0 - dist / shape.x, 0.0), shape.y);
+			if (shape.z > 1.5) {
+				vec3 cone = rtgi_lights[i * 5 + 4];
+				float scos = max(dot(-to_light, l), cone.x);
+				float rim = max(1e-4, (1.0 - scos) / (1.0 - cone.x));
+				att *= 1.0 - pow(rim, cone.y);
+			}
+			l = to_light;
+		}
+		float ndl = dot(n, l);
+		if (ndl <= 0.0 || att <= 0.0 || rtgi_occluded(ro, l, dist - 0.01)) {
+			continue;
+		}
+		light += rtgi_lights[i * 5 + 2] * ndl * att;
+	}
+	return rtgi_material(base, inst, pos, 3) * light + rtgi_material(base, inst, pos, 4);
+}
+
+// RTGI_SHARED_END
+
 float sample_shadow(highp sampler2DShadow shadow, vec2 shadow_pixel_size, vec2 pos, float depth, vec4 clamp_rect) {
 #ifdef SHADOW_MODE_PCF_13 //ubershader-runtime
 
@@ -1325,6 +1794,11 @@ float get_omni_attenuation(float distance, float inv_range, float decay) {
 }
 #endif
 
+#if defined(SPECULAR_SCHLICK_GGX) && defined(DIFFUSE_BURLEY) && !defined(TRANSMISSION_USED) && !defined(USE_LIGHT_SHADER_CODE) && !defined(USE_SHADOW_TO_OPACITY)
+#define RTGI_FACING(l) (dot(normal, l) > 0.0)
+#else
+#define RTGI_FACING(l) true
+#endif
 void light_process_omni(int idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 binormal, vec3 tangent, vec3 albedo, vec3 transmission, float roughness, float metallic, float specular, float rim, float rim_tint, float clearcoat, float clearcoat_gloss, float anisotropy, float p_blob_intensity, inout vec3 diffuse_light, inout vec3 specular_light, inout float alpha) {
 	vec3 light_rel_vec = omni_lights[idx].light_pos_inv_radius.xyz - vertex;
 	float light_length = length(light_rel_vec);
@@ -1382,6 +1856,10 @@ void light_process_omni(int idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 bi
 			shadow = min(shadow, contact_shadow);
 		}
 #endif //ubershader-runtime
+		if (rtgi_shadows && shadow > 0.001 && light_attenuation.r > 0.0 && RTGI_FACING(light_rel_vec)) {
+			vec3 rtgi_rel = omni_lights[idx].light_pos_inv_radius.xyz - vertex;
+			shadow = min(shadow, rtgi_light_visibility(vertex, normal, rtgi_rel, length(rtgi_rel)));
+		}
 		light_attenuation *= mix(omni_lights[idx].shadow_color_contact.rgb, vec3(1.0), shadow);
 	}
 #endif //USE_SHADOW //ubershader-runtime
@@ -1425,6 +1903,10 @@ void light_process_spot(int idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 bi
 			shadow = min(shadow, contact_shadow);
 		}
 #endif //ubershader-runtime
+		if (rtgi_shadows && shadow > 0.001 && light_attenuation.r > 0.0 && RTGI_FACING(light_rel_vec)) {
+			vec3 rtgi_rel = spot_lights[idx].light_pos_inv_radius.xyz - vertex;
+			shadow = min(shadow, rtgi_light_visibility(vertex, normal, rtgi_rel, length(rtgi_rel)));
+		}
 		light_attenuation *= mix(spot_lights[idx].shadow_color_contact.rgb, vec3(1.0), shadow);
 	}
 #endif //USE_SHADOW //ubershader-runtime
@@ -2031,6 +2513,67 @@ FRAGMENT_SHADER_CODE
 
 #endif //ubershader-runtime
 
+	vec3 env_sky_open = env_reflection_light;
+#if !defined(AMBIENT_LIGHT_DISABLED)
+	if (rtgi_enabled) {
+		float view_dist = length(vertex);
+		float gi_amount = rtgi_fade(view_dist, 0.6, 1.0);
+		vec3 world_pos = (camera_matrix * vec4(vertex, 1.0)).xyz;
+		vec3 world_normal = normalize(mat3(camera_matrix) * normal);
+		vec3 world_eye = normalize(mat3(camera_matrix) * eye_vec);
+		// Rough surfaces reflect a wide lobe that leans towards the normal.
+		rtgi_sky_dir = normalize(mix(reflect(-world_eye, world_normal), world_normal, roughness));
+		vec4 gi = vec4(0.0);
+		vec2 sky_seen = vec2(0.0);
+		if (gi_amount > 0.0) {
+			gi = rtgi_irradiance(world_pos, world_normal, world_eye, view_dist);
+			sky_seen = rtgi_sky_seen; // Ray hits shaded below overwrite it.
+			float near = rtgi_fade(view_dist, 0.0, 0.5) * gi.a;
+vec3 delta = vec3(0.0);
+if (near > 0.001) {
+vec3 t = normalize(cross(abs(world_normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), world_normal));
+vec3 bt = cross(world_normal, t);
+highp vec3 ro = world_pos + world_normal * 0.01;
+float reach = rtgi_spacing * 1.73;
+float q = float((int(gl_FragCoord.x) % 2) * 2 + int(gl_FragCoord.y) % 2);
+float a0 = q * 1.5708 + rtgi_frame * 0.19635;
+vec3 acc = vec3(0.0);
+for (int k = 0; k < 4; k++) {
+float r = sqrt((float(k) + (q + 0.5) * 0.25) * 0.25);
+float an = a0 + float(k) * 2.39996;
+vec3 rd = (t * cos(an) + bt * sin(an)) * r + world_normal * sqrt(1.0 - r * r);
+highp float ht;
+int inst;
+vec3 on_screen;
+if (rtgi_screen_trace(ro, rd, reach, on_screen, ht)) {
+acc += mix(on_screen, gi.rgb, smoothstep(0.5, 1.0, ht / reach));
+continue;
+}
+int hit = rtgi_closest(ro, rd, ht, inst);
+if (hit >= 0 && ht < reach) {
+acc += mix(rtgi_shade_hit(hit, inst, ro + rd * ht, rd, ambient_light), gi.rgb, smoothstep(0.5, 1.0, ht / reach));
+} else {
+acc += gi.rgb;
+}
+}
+delta = (acc * 0.25 - gi.rgb) * near;
+}
+vec2 side = 1.0 - 2.0 * mod(floor(gl_FragCoord.xy), 2.0);
+delta += 0.5 * side.x * dFdx(delta);
+delta += 0.5 * side.y * dFdy(delta);
+gi.rgb += delta;
+vec4 probes = rtgi_screen_probes(world_pos, world_normal);
+gi.rgb = probes.rgb + gi.rgb * (1.0 - probes.a);
+		}
+		// Sky visibility comes from the probes. Without them, trace for it.
+		float ray_open = gi.a < 0.999 ? rtgi_sky_rays(world_pos, world_normal) : 0.0;
+		vec2 open = mix(vec2(ray_open), sky_seen, gi.a);
+		ambient_light = mix(ambient_light * open.x, gi.rgb, gi.a * gi_amount);
+		// Where the sky is blocked, reflect the surrounding bounce light instead.
+		env_reflection_light = mix(gi.rgb, env_reflection_light, open.y);
+	}
+#endif
+
 #ifdef USE_LIGHTMAP //ubershader-runtime
 #ifdef USE_LIGHTMAP_LAYERED //ubershader-runtime
 	ambient_light = LIGHTMAP_TEXTURE_LAYERED_SAMPLE(lightmap_array, vec3(uv2, float(lightmap_layer))).rgb * lightmap_energy;
@@ -2087,6 +2630,31 @@ FRAGMENT_SHADER_CODE
 		specular_light += reflection_accum.rgb / reflection_accum.a;
 	} else {
 		specular_light += env_reflection_light;
+	}
+
+	if (rtgi_enabled && roughness < rtgi_reflection_roughness) {
+		float amount = rtgi_fade(length(vertex), 0.0, 0.5) * (1.0 - smoothstep(rtgi_reflection_roughness * 0.5, rtgi_reflection_roughness, roughness));
+		if (amount > 0.0) {
+			highp vec3 ro = (camera_matrix * vec4(vertex, 1.0)).xyz;
+			vec3 wn = normalize(mat3(camera_matrix) * normal);
+			highp vec3 rd = reflect(-normalize(mat3(camera_matrix) * eye_vec), wn);
+			ro += wn * 0.005;
+			highp float t;
+			int inst = 0; // -1 after a traced miss.
+			vec3 on_screen;
+			int hit = -1;
+			if (rtgi_screen_trace(ro, rd, rtgi_spacing * 4.0, on_screen, t)) {
+				specular_light = mix(specular_light, on_screen, amount);
+			} else {
+				hit = rtgi_closest(ro, rd, t, inst);
+			}
+			if (hit >= 0) {
+				specular_light = mix(specular_light, rtgi_shade_hit(hit, inst, ro + rd * t, rd, ambient_light), amount);
+			} else if (inst < 0 && reflection_accum.a <= 0.0) {
+				// The ray escaped: give back the sky the probes held off.
+				specular_light += (env_sky_open - env_reflection_light) * amount;
+			}
+		}
 	}
 #ifndef USE_LIGHTMAP //ubershader-runtime
 #ifndef USE_LIGHTMAP_CAPTURE //ubershader-runtime
@@ -2246,6 +2814,11 @@ FRAGMENT_SHADER_CODE
 		}
 #endif //ubershader-runtime
 		light_attenuation = mix(mix(shadow_color_contact.rgb, vec3(1.0), shadow), vec3(1.0), pssm_fade);
+	}
+
+	if (rtgi_shadows && dot(normal, -light_direction_attenuation.xyz) > 0.0 && any(greaterThan(light_attenuation, shadow_color_contact.rgb + vec3(0.001)))) {
+		float rtgi_visible = rtgi_light_visibility(vertex, normal, -light_direction_attenuation.xyz, 100000.0);
+		light_attenuation = min(light_attenuation, mix(shadow_color_contact.rgb, vec3(1.0), rtgi_visible));
 	}
 
 #endif // !defined(SHADOWS_DISABLED)

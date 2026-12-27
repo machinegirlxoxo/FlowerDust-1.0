@@ -14,17 +14,25 @@ void main() {
 
 #define TWO_PI 6.283185307179586476925286766559
 
+// Ground-truth ambient occlusion (GTAO): horizon search in several screen-space slices.
 #ifdef SSAO_QUALITY_HIGH
-#define NUM_SAMPLES (16)
+#define SLICES 4
+#define STEPS 8
 #endif
 
 #ifdef SSAO_QUALITY_LOW
-#define NUM_SAMPLES (8)
+#define SLICES 2
+#define STEPS 4
 #endif
 
 #if !defined(SSAO_QUALITY_LOW) && !defined(SSAO_QUALITY_HIGH)
-#define NUM_SAMPLES (12)
+#define SLICES 3
+#define STEPS 6
 #endif
+
+#define PI 3.14159265359
+#define HALF_PI 1.57079632679
+#define MAX_SCREEN_RADIUS 256.0
 
 // If using depth mip levels, the log of the maximum pixel offset before we need to switch to a lower
 // miplevel to maintain reasonable spatial locality in the cache
@@ -38,21 +46,7 @@ void main() {
 // This is the number of turns around the circle that the spiral pattern makes.  This should be prime to prevent
 // taps from lining up.  This particular choice was tuned for NUM_SAMPLES == 9
 
-const int ROTATIONS[] = int[](
-		1, 1, 2, 3, 2, 5, 2, 3, 2,
-		3, 3, 5, 5, 3, 4, 7, 5, 5, 7,
-		9, 8, 5, 5, 7, 7, 7, 8, 5, 8,
-		11, 12, 7, 10, 13, 8, 11, 8, 7, 14,
-		11, 11, 13, 12, 13, 19, 17, 13, 11, 18,
-		19, 11, 11, 14, 17, 21, 15, 16, 17, 18,
-		13, 17, 11, 17, 19, 18, 25, 18, 19, 19,
-		29, 21, 19, 27, 31, 29, 21, 18, 17, 29,
-		31, 31, 23, 18, 25, 26, 25, 23, 19, 34,
-		19, 27, 21, 25, 39, 29, 17, 21, 27);
 /* clang-format on */
-
-//#define NUM_SPIRAL_TURNS (7)
-const int NUM_SPIRAL_TURNS = ROTATIONS[NUM_SAMPLES - 1];
 
 uniform sampler2D source_depth; //texunit:0
 uniform highp usampler2D source_depth_mipmaps; //texunit:1
@@ -62,11 +56,11 @@ uniform ivec2 screen_size;
 uniform float camera_z_far;
 uniform float camera_z_near;
 
-uniform float intensity_div_r6;
+uniform float intensity;
 uniform float radius;
 
 #ifdef ENABLE_RADIUS2
-uniform float intensity_div_r62;
+uniform float intensity2;
 uniform float radius2;
 #endif
 
@@ -108,16 +102,6 @@ vec3 reconstructCSFaceNormal(vec3 C) {
 	return normalize(cross(dFdy(C), dFdx(C)));
 }
 
-/** Returns a unit vector and a screen-space radius for the tap on a unit disk (the caller should scale by the actual disk radius) */
-vec2 tapLocation(int sampleNumber, float spinAngle, out float ssR) {
-	// Radius relative to ssR
-	float alpha = (float(sampleNumber) + 0.5) * (1.0 / float(NUM_SAMPLES));
-	float angle = alpha * (float(NUM_SPIRAL_TURNS) * 6.28) + spinAngle;
-
-	ssR = alpha;
-	return vec2(cos(angle), sin(angle));
-}
-
 /** Read the camera-space position of the point at screen-space pixel ssP + unitOffset * ssR.  Assumes length(unitOffset) == 1 */
 vec3 getOffsetPosition(ivec2 ssC, vec2 unitOffset, float ssR) {
 	// Derivation:
@@ -155,122 +139,104 @@ vec3 getOffsetPosition(ivec2 ssC, vec2 unitOffset, float ssR) {
 	return P;
 }
 
-/** Compute the occlusion due to sample with index \a i about the pixel at \a ssC that corresponds
-	to camera-space point \a C with unit normal \a n_C, using maximum screen-space sampling radius \a ssDiskRadius
+// Face normal from whichever neighbor on each axis is closest in depth, so edges stay sharp.
+vec3 reconstructNormal(ivec2 ssC, vec3 C) {
+	ivec2 hi = screen_size - ivec2(1);
+	vec3 r = getPosition(min(ssC + ivec2(1, 0), hi)) - C;
+	vec3 l = C - getPosition(max(ssC - ivec2(1, 0), ivec2(0)));
+	vec3 u = getPosition(min(ssC + ivec2(0, 1), hi)) - C;
+	vec3 d = C - getPosition(max(ssC - ivec2(0, 1), ivec2(0)));
+	vec3 dx = (ssC.x == 0 || (ssC.x < hi.x && abs(r.z) < abs(l.z))) ? r : l;
+	vec3 dy = (ssC.y == 0 || (ssC.y < hi.y && abs(u.z) < abs(d.z))) ? u : d;
+	return normalize(cross(dx, dy));
+}
 
-	Note that units of H() in the HPG12 paper are meters, not
-	unitless.  The whole falloff/sampling function is therefore
-	unitless.  In this implementation, we factor out (9 / radius).
+float computeAO(ivec2 ssC, vec3 C, vec3 N, vec3 V, float ssRadius, float p_radius, float strength) {
+	ssRadius = min(ssRadius, MAX_SCREEN_RADIUS);
+	if (ssRadius < 1.5) {
+		return 1.0;
+	}
 
-	Four versions of the falloff function are implemented below
-*/
-float sampleAO(in ivec2 ssC, in vec3 C, in vec3 n_C, in float ssDiskRadius, in float p_radius, in int tapIndex, in float randomPatternRotationAngle) {
-	// Offset on the unit disk, spun for this pixel
-	float ssR;
-	vec2 unitOffset = tapLocation(tapIndex, randomPatternRotationAngle, ssR);
-	ssR *= ssDiskRadius;
+	// 4x4 repeating pattern, which the blur removes
+	float noiseAngle = float(((ssC.x + ssC.y) & 3) * 4 + (ssC.x & 3)) / 16.0;
+	float noiseStep = float((ssC.y - ssC.x) & 3) / 4.0;
 
-	// The occluding point in camera space
-	vec3 Q = getOffsetPosition(ssC, unitOffset, ssR);
+	float visible = 0.0;
+	for (int i = 0; i < SLICES; i++) {
+		float phi = (float(i) + noiseAngle) * PI / float(SLICES);
+		vec2 omega = vec2(cos(phi), sin(phi));
 
-	vec3 v = Q - C;
+		vec3 dir = reconstructCSPosition(vec2(ssC) + vec2(0.5) + omega, C.z) - reconstructCSPosition(vec2(ssC) + vec2(0.5), C.z);
+		vec3 ortho = normalize(dir - V * dot(dir, V));
+		vec3 axis = normalize(cross(ortho, V));
+		vec3 projN = N - axis * dot(N, axis);
+		float projLen = length(projN);
+		float gamma = sign(dot(ortho, projN)) * acos(clamp(dot(projN, V) / max(projLen, 0.0001), -1.0, 1.0));
 
-	float vv = dot(v, v);
-	float vn = dot(v, n_C);
+		// horizon cosines, starting at the surface tangent
+		float low0 = cos(gamma + HALF_PI);
+		float low1 = cos(gamma - HALF_PI);
+		float h0 = low0;
+		float h1 = low1;
 
-	const float epsilon = 0.01;
-	float radius2 = p_radius * p_radius;
+		for (int j = 0; j < STEPS; j++) {
+			float t = (float(j) + noiseStep) / float(STEPS);
+			float ssR = max(t * t * ssRadius, float(j) + 1.0);
 
-	// A: From the HPG12 paper
-	// Note large epsilon to avoid overdarkening within cracks
-	//return float(vv < radius2) * max((vn - bias) / (epsilon + vv), 0.0) * radius2 * 0.6;
+			for (int side = 0; side < 2; side++) {
+				vec2 o = side == 0 ? omega : -omega;
+				vec3 v = getOffsetPosition(ssC, o, ssR) - C;
+				float len = length(v);
+				if (len < 0.0001 || dot(v, N) < bias) {
+					continue;
+				}
+				// fade out distant occluders to avoid halos
+				float w = clamp((1.0 - len / p_radius) * 3.0, 0.0, 1.0);
+				float c = dot(v / len, V);
+				if (side == 0) {
+					h0 = max(h0, mix(low0, c, w));
+				} else {
+					h1 = max(h1, mix(low1, c, w));
+				}
+			}
+		}
 
-	// B: Smoother transition to zero (lowers contrast, smoothing out corners). [Recommended]
-	float f = max(radius2 - vv, 0.0);
-	return f * f * f * max((vn - bias) / (epsilon + vv), 0.0);
+		float a0 = gamma + min(acos(clamp(h0, -1.0, 1.0)) - gamma, HALF_PI);
+		float a1 = gamma + max(-acos(clamp(h1, -1.0, 1.0)) - gamma, -HALF_PI);
+		float arc0 = -cos(2.0 * a0 - gamma) + cos(gamma) + 2.0 * a0 * sin(gamma);
+		float arc1 = -cos(2.0 * a1 - gamma) + cos(gamma) + 2.0 * a1 * sin(gamma);
+		visible += projLen * 0.25 * (arc0 + arc1);
+	}
 
-	// C: Medium contrast (which looks better at high radii), no division.  Note that the
-	// contribution still falls off with radius^2, but we've adjusted the rate in a way that is
-	// more computationally efficient and happens to be aesthetically pleasing.
-	// return 4.0 * max(1.0 - vv * invRadius2, 0.0) * max(vn - bias, 0.0);
-
-	// D: Low contrast, no division operation
-	// return 2.0 * float(vv < radius * radius) * max(vn - bias, 0.0);
+	visible = clamp(visible / float(SLICES), 0.0, 1.0);
+	return pow(visible, 2.2 * strength);
 }
 
 void main() {
-	// Pixel being shaded
 	ivec2 ssC = ivec2(gl_FragCoord.xy);
 
-	// World space point being shaded
-	vec3 C = getPosition(ssC);
-
-	/*
-	if (C.z <= -camera_z_far * 0.999) {
-		// We're on the skybox
-		visibility=1.0;
+	if (texelFetch(source_depth, ssC, 0).r >= 1.0) {
+		visibility = 1.0; // sky
 		return;
 	}
-	*/
 
-	//visibility = -C.z / camera_z_far;
-	//return;
-#if 0
-	vec3 n_C = texelFetch(source_normal, ssC, 0).rgb * 2.0 - 1.0;
-#else
-	vec3 n_C = reconstructCSFaceNormal(C);
-	n_C = -n_C;
-#endif
+	vec3 C = getPosition(ssC);
+	vec3 N = reconstructNormal(ssC, C);
 
-	// Hash function used in the HPG12 AlchemyAO paper
-	float randomPatternRotationAngle = mod(float((3 * ssC.x ^ ssC.y + ssC.x * ssC.y) * 10), TWO_PI);
-
-	// Reconstruct normals from positions. These will lead to 1-pixel black lines
-	// at depth discontinuities, however the blur will wipe those out so they are not visible
-	// in the final image.
-
-	// Choose the screen-space sample radius
-	// proportional to the projected area of the sphere
 #ifdef USE_ORTHOGONAL_PROJECTION
-	float ssDiskRadius = -proj_scale * radius;
+	vec3 V = vec3(0.0, 0.0, 1.0);
+	float scale = proj_scale;
 #else
-	float ssDiskRadius = -proj_scale * radius / C.z;
+	vec3 V = normalize(-C);
+	float scale = proj_scale / -C.z;
 #endif
-	float sum = 0.0;
-	for (int i = 0; i < NUM_SAMPLES; ++i) {
-		sum += sampleAO(ssC, C, n_C, ssDiskRadius, radius, i, randomPatternRotationAngle);
-	}
+	scale = abs(scale);
 
-	float A = max(0.0, 1.0 - sum * intensity_div_r6 * (5.0 / float(NUM_SAMPLES)));
+	float A = computeAO(ssC, C, N, V, scale * radius, radius, intensity);
 
 #ifdef ENABLE_RADIUS2
-
-	//go again for radius2
-	randomPatternRotationAngle = mod(float((5 * ssC.x ^ ssC.y + ssC.x * ssC.y) * 11), TWO_PI);
-
-	// Reconstruct normals from positions. These will lead to 1-pixel black lines
-	// at depth discontinuities, however the blur will wipe those out so they are not visible
-	// in the final image.
-
-	// Choose the screen-space sample radius
-	// proportional to the projected area of the sphere
-	ssDiskRadius = -proj_scale * radius2 / C.z;
-
-	sum = 0.0;
-	for (int i = 0; i < NUM_SAMPLES; ++i) {
-		sum += sampleAO(ssC, C, n_C, ssDiskRadius, radius2, i, randomPatternRotationAngle);
-	}
-
-	A = min(A, max(0.0, 1.0 - sum * intensity_div_r62 * (5.0 / float(NUM_SAMPLES))));
+	A = min(A, computeAO(ssC, C, N, V, scale * radius2, radius2, intensity2));
 #endif
-	// Bilateral box-filter over a quad for free, respecting depth edges
-	// (the difference that this makes is subtle)
-	if (abs(dFdx(C.z)) < 0.02) {
-		A -= dFdx(A) * (float(ssC.x & 1) - 0.5);
-	}
-	if (abs(dFdy(C.z)) < 0.02) {
-		A -= dFdy(A) * (float(ssC.y & 1) - 0.5);
-	}
 
 	visibility = A;
 }
