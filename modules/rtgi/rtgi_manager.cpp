@@ -1,6 +1,7 @@
 #include "rtgi_manager.h"
 
 #include "core/engine.h"
+#include "modules/modules_enabled.gen.h"
 #include "core/os/os.h"
 #include "core/sort_array.h"
 #include "scene/gui/control.h"
@@ -8,6 +9,13 @@
 #include "scene/main/viewport.h"
 #include "scene/resources/world.h"
 #include "servers/visual_server.h"
+
+#ifdef MODULE_CSG_ENABLED
+#include "modules/csg/csg_shape.h"
+#endif
+#ifdef MODULE_GRIDMAP_ENABLED
+#include "modules/gridmap/grid_map.h"
+#endif
 
 struct RTGIDistanceSort {
 	float distance;
@@ -54,6 +62,65 @@ static int _camera_priority(SceneTree *p_tree, Camera *p_camera) {
 	return container ? 3 : 2;
 }
 
+static void _add_mesh(Vector<RTGIMesh> &r_meshes, Spatial *p_node, const Ref<Mesh> &p_mesh, const Transform &p_local = Transform(), int p_element = 0) {
+	if (p_mesh.is_null()) {
+		return;
+	}
+	RTGIMesh m;
+	m.node = p_node;
+	m.mesh = p_mesh;
+	m.local = p_local;
+	m.element = p_element;
+	r_meshes.push_back(m);
+}
+
+// Everything under one node that rays can hit.
+static void _add_geometry(Vector<RTGIMesh> &r_meshes, Spatial *p_node) {
+	MeshInstance *mi = Object::cast_to<MeshInstance>(p_node);
+	if (mi) {
+		_add_mesh(r_meshes, mi, mi->get_mesh());
+		return;
+	}
+	MultiMeshInstance *mmi = Object::cast_to<MultiMeshInstance>(p_node);
+	if (mmi) {
+		Ref<MultiMesh> mm = mmi->get_multimesh();
+		if (mm.is_null() || mm->get_transform_format() != MultiMesh::TRANSFORM_3D) {
+			return;
+		}
+		int count = mm->get_visible_instance_count();
+		if (count < 0) {
+			count = mm->get_instance_count();
+		}
+		Ref<Mesh> mesh = mm->get_mesh();
+		for (int i = 0; i < count; i++) {
+			_add_mesh(r_meshes, mmi, mesh, mm->get_instance_transform(i), i);
+		}
+		return;
+	}
+#ifdef MODULE_CSG_ENABLED
+	CSGShape *csg = Object::cast_to<CSGShape>(p_node);
+	if (csg) {
+		// Child shapes are already part of their root's mesh.
+		if (csg->is_root_shape()) {
+			Array meshes = csg->get_meshes();
+			if (meshes.size() == 2) {
+				_add_mesh(r_meshes, csg, meshes[1]);
+			}
+		}
+		return;
+	}
+#endif
+#ifdef MODULE_GRIDMAP_ENABLED
+	GridMap *grid = Object::cast_to<GridMap>(p_node);
+	if (grid) {
+		Array meshes = grid->get_meshes(); // Transform and mesh pairs.
+		for (int i = 0; i + 1 < meshes.size(); i += 2) {
+			_add_mesh(r_meshes, grid, meshes[i + 1], meshes[i], i / 2);
+		}
+	}
+#endif
+}
+
 void RTGIManager::_gather(Node *p_node, Map<World *, Found> &r_worlds) {
 	Spatial *spatial = Object::cast_to<Spatial>(p_node);
 	if (spatial && spatial->is_inside_world()) {
@@ -62,10 +129,7 @@ void RTGIManager::_gather(Node *p_node, Map<World *, Found> &r_worlds) {
 		if (world && camera) {
 			r_worlds[world].cameras.push_back(camera);
 		} else if (world && spatial->is_visible_in_tree()) {
-			MeshInstance *mi = Object::cast_to<MeshInstance>(spatial);
-			if (mi && mi->get_mesh().is_valid()) {
-				r_worlds[world].meshes.push_back(mi);
-			}
+			_add_geometry(r_worlds[world].meshes, spatial);
 			Light *light = Object::cast_to<Light>(spatial);
 			if (light) {
 				r_worlds[world].lights.push_back(light);
@@ -127,8 +191,8 @@ void RTGIManager::_scan(SceneTree *p_tree) {
 		Vector3 anchor = volume->update_anchor(camera_pos);
 		Vector<RTGIDistanceSort> near_meshes;
 		for (int i = 0; i < found.meshes.size(); i++) {
-			MeshInstance *mi = found.meshes[i];
-			AABB box = mi->get_global_transform().xform(mi->get_aabb());
+			const RTGIMesh &m = found.meshes[i];
+			AABB box = m.get_global_transform().xform(m.mesh->get_aabb());
 			Vector3 closest(CLAMP(anchor.x, box.position.x, box.position.x + box.size.x),
 					CLAMP(anchor.y, box.position.y, box.position.y + box.size.y),
 					CLAMP(anchor.z, box.position.z, box.position.z + box.size.z));
@@ -139,7 +203,7 @@ void RTGIManager::_scan(SceneTree *p_tree) {
 			}
 		}
 		near_meshes.sort();
-		Vector<MeshInstance *> meshes;
+		Vector<RTGIMesh> meshes;
 		for (int i = 0; i < near_meshes.size(); i++) {
 			meshes.push_back(found.meshes[near_meshes[i].index]);
 		}

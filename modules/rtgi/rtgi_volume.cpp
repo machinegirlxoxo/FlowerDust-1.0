@@ -233,8 +233,30 @@ void RTGIVolume::_pack_nodes(const Vector<Node3> &p_nodes, Vector<float> &r_data
 
 // Returns the key of the mesh's tree, building it if needed. 0 if there is
 // nothing to trace.
-uint64_t RTGIVolume::_get_blas(MeshInstance *p_mi, int &r_tri_total, Map<uint64_t, Array> &r_used_arrays) {
-	Ref<Mesh> mesh = p_mi->get_mesh();
+// The material a node draws one surface with.
+static Ref<Material> _surface_material(const RTGIMesh &p_mesh, int p_surface) {
+	GeometryInstance *gi = Object::cast_to<GeometryInstance>(p_mesh.node);
+	Ref<Material> mat;
+	if (gi) {
+		mat = gi->get_material_override();
+	}
+	MeshInstance *mi = Object::cast_to<MeshInstance>(p_mesh.node);
+	if (mat.is_null() && mi) {
+		mat = mi->get_surface_material(p_surface);
+	}
+	if (mat.is_null()) {
+		mat = p_mesh.mesh->surface_get_material(p_surface);
+	}
+	return mat;
+}
+
+static int _cast_shadows_setting(const RTGIMesh &p_mesh) {
+	GeometryInstance *gi = Object::cast_to<GeometryInstance>(p_mesh.node);
+	return gi ? gi->get_cast_shadows_setting() : GeometryInstance::SHADOW_CASTING_SETTING_ON;
+}
+
+uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uint64_t, Array> &r_used_arrays) {
+	Ref<Mesh> mesh = p_mesh.mesh;
 	Ref<ArrayMesh> am = mesh;
 
 	struct Surface {
@@ -251,19 +273,13 @@ uint64_t RTGIVolume::_get_blas(MeshInstance *p_mi, int &r_tri_total, Map<uint64_
 		if (am.is_valid() && am->surface_get_primitive_type(s) != Mesh::PRIMITIVE_TRIANGLES) {
 			continue;
 		}
-		Ref<Material> mat = p_mi->get_material_override();
-		if (mat.is_null()) {
-			mat = p_mi->get_surface_material(s);
-		}
-		if (mat.is_null()) {
-			mat = mesh->surface_get_material(s);
-		}
+		Ref<Material> mat = _surface_material(p_mesh, s);
 		Surface surface;
 		surface.index = s;
 		_material_colors(mat, surface.proto.albedo, surface.proto.emission);
 		// Transparent surfaces are see-through, so they cast no traced shadow.
 		Ref<SpatialMaterial> sm = mat;
-		surface.proto.casts_shadow = p_mi->get_cast_shadows_setting() != GeometryInstance::SHADOW_CASTING_SETTING_OFF &&
+		surface.proto.casts_shadow = _cast_shadows_setting(p_mesh) != GeometryInstance::SHADOW_CASTING_SETTING_OFF &&
 				!(sm.is_valid() && (sm->get_feature(SpatialMaterial::FEATURE_TRANSPARENT) || sm->get_flag(SpatialMaterial::FLAG_USE_ALPHA_SCISSOR)));
 		surface.proto.albedo_tile = -1;
 		surface.proto.emission_tile = -1;
@@ -534,15 +550,21 @@ void RTGIVolume::_pack_dynamic(Vector<float> &r_data) const {
 	}
 }
 
-void RTGIVolume::_rebuild_geometry(const Vector<MeshInstance *> &p_meshes) {
+void RTGIVolume::_rebuild_geometry(const Vector<RTGIMesh> &p_meshes) {
 	instances.clear();
 	Map<uint64_t, Array> used_arrays;
 	Map<uint64_t, Vector2> offsets; // BLAS key to node and triangle start.
 	Vector<float> node_data, tri_data;
 	int tri_total = 0;
+	// A node's copies of one mesh share a tree, so look it up only once.
+	Map<uint64_t, uint64_t> found_keys;
 	for (int i = 0; i < p_meshes.size() && instances.size() < MAX_INSTANCES; i++) {
-		MeshInstance *mi = p_meshes[i];
-		uint64_t key = _get_blas(mi, tri_total, used_arrays);
+		const RTGIMesh &m = p_meshes[i];
+		uint64_t source = hash_djb2_one_64(m.mesh->get_instance_id(), hash_djb2_one_64(m.node->get_instance_id()));
+		if (!found_keys.has(source)) {
+			found_keys[source] = _get_blas(m, tri_total, used_arrays);
+		}
+		uint64_t key = found_keys[source];
 		if (!key) {
 			continue;
 		}
@@ -553,9 +575,11 @@ void RTGIVolume::_rebuild_geometry(const Vector<MeshInstance *> &p_meshes) {
 			tri_data.append_array(blas.tris);
 		}
 		Instance in;
-		in.id = mi->get_instance_id();
+		in.id = m.node->get_instance_id();
+		in.element = m.element;
+		in.local = m.local;
 		in.blas = key;
-		in.transform = mi->get_global_transform();
+		in.transform = m.get_global_transform();
 		in.visible = true;
 		in.node_start = offsets[key].x;
 		in.tri_start = offsets[key].y;
@@ -632,9 +656,9 @@ void RTGIVolume::_update_transforms() {
 	bool changed = false;
 	for (int i = 0; i < instances.size(); i++) {
 		Instance &in = instances.write[i];
-		MeshInstance *mi = Object::cast_to<MeshInstance>(ObjectDB::get_instance(in.id));
-		bool visible = mi && mi->is_inside_tree() && mi->is_visible_in_tree();
-		Transform xf = visible ? mi->get_global_transform() : in.transform;
+		Spatial *node = Object::cast_to<Spatial>(ObjectDB::get_instance(in.id));
+		bool visible = node && node->is_inside_tree() && node->is_visible_in_tree();
+		Transform xf = visible ? node->get_global_transform() * in.local : in.transform;
 		if (visible != in.visible || xf != in.transform) {
 			in.visible = visible;
 			in.transform = xf;
@@ -671,23 +695,18 @@ Vector3 RTGIVolume::update_anchor(const Vector3 &p_camera_pos) {
 	return anchor;
 }
 
-void RTGIVolume::set_meshes(const Vector<MeshInstance *> &p_meshes, const Vector3 &p_camera_pos) {
+void RTGIVolume::set_meshes(const Vector<RTGIMesh> &p_meshes, const Vector3 &p_camera_pos) {
 	uint64_t total = 5381;
 	for (int i = 0; i < p_meshes.size(); i++) {
-		MeshInstance *mi = p_meshes[i];
-		Ref<Mesh> mesh = mi->get_mesh();
-		uint64_t h = hash_djb2_one_64(mi->get_instance_id());
+		const RTGIMesh &m = p_meshes[i];
+		Ref<Mesh> mesh = m.mesh;
+		uint64_t h = hash_djb2_one_64(m.node->get_instance_id());
+		h = hash_djb2_one_64(m.element, h);
 		h = hash_djb2_one_64(mesh->get_instance_id(), h);
-		h = hash_djb2_one_64(mi->get_cast_shadows_setting(), h);
+		h = hash_djb2_one_64(_cast_shadows_setting(m), h);
 		h = hash_djb2_one_64(Variant(mesh->get_aabb()).hash(), h);
 		for (int s = 0; s < mesh->get_surface_count(); s++) {
-			Ref<Material> mat = mi->get_material_override();
-			if (mat.is_null()) {
-				mat = mi->get_surface_material(s);
-			}
-			if (mat.is_null()) {
-				mat = mesh->surface_get_material(s);
-			}
+			Ref<Material> mat = _surface_material(m, s);
 			Ref<SpatialMaterial> sm = mat;
 			if (sm.is_valid()) {
 				h = hash_djb2_one_64(Variant(sm->get_albedo()).hash(), h);
@@ -713,6 +732,20 @@ void RTGIVolume::set_meshes(const Vector<MeshInstance *> &p_meshes, const Vector
 		_rebuild_geometry(p_meshes);
 		still_ticks = 0;
 		env_sent = false; // The data texture may have been reallocated.
+		return;
+	}
+	// Same meshes, but cells or multimesh instances may have moved.
+	Map<uint64_t, Transform> locals;
+	for (int i = 0; i < p_meshes.size(); i++) {
+		const RTGIMesh &m = p_meshes[i];
+		locals[hash_djb2_one_64(m.element, hash_djb2_one_64(m.node->get_instance_id()))] = m.local;
+	}
+	for (int i = 0; i < instances.size(); i++) {
+		Instance &in = instances.write[i];
+		Map<uint64_t, Transform>::Element *E = locals.find(hash_djb2_one_64(in.element, hash_djb2_one_64(in.id)));
+		if (E) {
+			in.local = E->get();
+		}
 	}
 }
 

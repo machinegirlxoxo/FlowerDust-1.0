@@ -5,7 +5,19 @@
 #include "scene/3d/camera.h"
 #include "scene/3d/light.h"
 #include "scene/3d/mesh_instance.h"
+#include "scene/3d/multimesh_instance.h"
 #include "scene/resources/environment.h"
+
+// One traced mesh. A MeshInstance or CSG root gives one; a GridMap gives one per
+// cell and a MultiMeshInstance one per instance.
+struct RTGIMesh {
+	Spatial *node;
+	Ref<Mesh> mesh;
+	Transform local; // Relative to the node.
+	int element; // Which one of the node's meshes.
+
+	Transform get_global_transform() const { return node->get_global_transform() * local; }
+};
 
 // The ray tracing state for one World: a BVH of nearby triangles and a set of
 // nested probe grids ("cascades") that follow the camera. Each cascade has twice
@@ -57,7 +69,8 @@ private:
 	struct Instance {
 		ObjectID id;
 		uint64_t blas;
-		Transform transform;
+		Transform transform, local;
+		int element;
 		bool visible;
 		int node_start, tri_start; // Into the static part of the scene texture.
 		int cache_table; // One entry per triangle, -1 if not cached.
@@ -120,8 +133,8 @@ private:
 	Color _texture_average(const Ref<Texture> &p_texture);
 	uint64_t _get_tile(const Ref<Texture> &p_texture, const Color &p_color, float p_energy, bool p_add);
 	void _material_colors(const Ref<Material> &p_mat, Color &r_albedo, Color &r_emission);
-	void _rebuild_geometry(const Vector<MeshInstance *> &p_meshes);
-	uint64_t _get_blas(MeshInstance *p_mi, int &r_tri_total, Map<uint64_t, Array> &r_used_arrays);
+	void _rebuild_geometry(const Vector<RTGIMesh> &p_meshes);
+	uint64_t _get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uint64_t, Array> &r_used_arrays);
 	static int _build_node(Vector<Prim> &r_prims, Vector<Node3> &r_nodes, int p_from, int p_count, int p_depth);
 	static void _pack_nodes(const Vector<Node3> &p_nodes, Vector<float> &r_data);
 	int _static_start() const;
@@ -138,7 +151,7 @@ public:
 
 	const Ref<Environment> &get_environment() const { return env; }
 	void set_environment(const Ref<Environment> &p_env);
-	void set_meshes(const Vector<MeshInstance *> &p_meshes, const Vector3 &p_camera_pos);
+	void set_meshes(const Vector<RTGIMesh> &p_meshes, const Vector3 &p_camera_pos);
 	Vector3 update_anchor(const Vector3 &p_camera_pos);
 	void prepare(); // (Re)creates GPU resources if settings need it.
 	void update(Camera *p_camera, RID p_root_viewport);

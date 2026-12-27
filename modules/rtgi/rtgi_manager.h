@@ -8,7 +8,8 @@ class SceneTree;
 class World;
 
 // Runs ray traced GI for every World whose Environment enables it. There is
-// nothing to add to a scene: this finds the camera, meshes and lights itself.
+// nothing to add to a scene: this finds the camera, lights and geometry (MeshInstance, CSG,
+// GridMap, MultiMeshInstance) itself.
 class RTGIManager : public Object {
 	GDCLASS(RTGIManager, Object);
 
@@ -18,7 +19,7 @@ class RTGIManager : public Object {
 
 	struct Found {
 		Vector<Camera *> cameras;
-		Vector<MeshInstance *> meshes;
+		Vector<RTGIMesh> meshes;
 		Vector<Light *> lights;
 	};
 
