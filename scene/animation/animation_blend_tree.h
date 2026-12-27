@@ -339,8 +339,7 @@ class AnimationNodeBlendTree : public AnimationRootNode {
 		Vector<StringName> connections;
 	};
 
-	typedef Map<StringName, Node, StringName::AlphCompare> NodeMap;
-	NodeMap nodes;
+	Map<StringName, Node> nodes;
 
 	Vector2 graph_offset;
 

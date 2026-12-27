@@ -44,7 +44,6 @@ class SpatialEditor;
 class EditorSpatialGizmoPlugin;
 class ViewportContainer;
 class SpatialEditorViewport;
-class ViewportNavigationControl;
 
 class EditorSpatialGizmo : public SpatialGizmo {
 	GDCLASS(EditorSpatialGizmo, SpatialGizmo);
@@ -158,7 +157,7 @@ class ViewportRotationControl : public Control {
 	Vector<Color> axis_colors;
 	Vector<int> axis_menu_options;
 	Vector2i orbiting_mouse_start;
-	int orbiting_index = -1;
+	bool orbiting = false;
 	int focused_axis = -2;
 
 	const float AXIS_CIRCLE_RADIUS = 8.0f * EDSCALE;
@@ -172,8 +171,6 @@ protected:
 	void _get_sorted_axis(Vector<Axis2D> &r_axis);
 	void _update_focus();
 	void _on_mouse_exited();
-	void _process_click(int p_index, Vector2 p_position, bool p_pressed);
-	void _process_drag(Ref<InputEventWithModifiers> p_event, int p_index, Vector2 p_position, Vector2 p_relative_position);
 
 public:
 	void set_viewport(SpatialEditorViewport *p_viewport);
@@ -182,12 +179,7 @@ public:
 class SpatialEditorViewport : public Control {
 	GDCLASS(SpatialEditorViewport, Control);
 	friend class SpatialEditor;
-	friend class ViewportNavigationControl;
 	friend class ViewportRotationControl;
-
-	// These values are serialized, so if adding new values
-	// add to the bottom to preserve compatibility between
-	// editor versions.
 	enum {
 
 		VIEW_TOP,
@@ -217,7 +209,6 @@ class SpatialEditorViewport : public Control {
 		VIEW_CINEMATIC_PREVIEW,
 		VIEW_AUTO_ORTHOGONAL,
 		VIEW_PORTAL_CULLING,
-		VIEW_SELECTED_INFO,
 	};
 
 	enum ViewType {
@@ -288,15 +279,11 @@ private:
 	Vector2 previous_mouse_position;
 
 	Label *info_label;
-	Label *selected_info_label;
 	Label *cinema_label;
 	Label *locked_label;
 	Label *zoom_limit_label;
 
 	VBoxContainer *top_right_vbox;
-	VBoxContainer *bottom_center_vbox;
-	ViewportNavigationControl *position_control;
-	ViewportNavigationControl *look_control;
 	ViewportRotationControl *rotation_control;
 	Gradient *frame_time_gradient;
 	Label *fps_label;
@@ -355,8 +342,7 @@ private:
 		NAVIGATION_PAN,
 		NAVIGATION_ZOOM,
 		NAVIGATION_ORBIT,
-		NAVIGATION_LOOK,
-		NAVIGATION_MOVE
+		NAVIGATION_LOOK
 	};
 	enum TransformMode {
 		TRANSFORM_NONE,
@@ -434,7 +420,6 @@ private:
 
 	void _view_settings_confirmed(float p_interp_delta);
 	void _update_camera(float p_interp_delta);
-	void _update_navigation_controls_visibility();
 	Transform to_camera_transform(const Cursor &p_cursor) const;
 	void _draw();
 
@@ -450,7 +435,6 @@ private:
 	Camera *previewing;
 	Camera *preview;
 
-	bool previewing_camera;
 	bool previewing_cinema;
 	bool _is_node_locked(const Node *p_node);
 	void _preview_exited_scene();
@@ -625,11 +609,11 @@ private:
 	bool grid_enabled;
 
 	Ref<ArrayMesh> move_gizmo[3], move_plane_gizmo[3], rotate_gizmo[4], scale_gizmo[3], scale_plane_gizmo[3];
-	Ref<Material3D> gizmo_color[3];
-	Ref<Material3D> plane_gizmo_color[3];
+	Ref<SpatialMaterial> gizmo_color[3];
+	Ref<SpatialMaterial> plane_gizmo_color[3];
 	Ref<ShaderMaterial> rotate_gizmo_color[3];
-	Ref<Material3D> gizmo_color_hl[3];
-	Ref<Material3D> plane_gizmo_color_hl[3];
+	Ref<SpatialMaterial> gizmo_color_hl[3];
+	Ref<SpatialMaterial> plane_gizmo_color_hl[3];
 	Ref<ShaderMaterial> rotate_gizmo_color_hl[3];
 
 	int over_gizmo_handle;
@@ -645,6 +629,7 @@ private:
 	RID cursor_instance;
 	Ref<SpatialMaterial> indicator_mat;
 	Ref<ShaderMaterial> grid_mat[3];
+	Ref<SpatialMaterial> cursor_material;
 
 	// Scene drag and drop support
 	Spatial *preview_node;
@@ -679,7 +664,6 @@ private:
 		MENU_VIEW_GRID,
 		MENU_VIEW_PORTAL_CULLING,
 		MENU_VIEW_OCCLUSION_CULLING,
-		MENU_VIEW_LEVEL_OF_DETAIL,
 		MENU_VIEW_GIZMOS_3D_ICONS,
 		MENU_VIEW_CAMERA_SETTINGS,
 		MENU_LOCK_SELECTED,
@@ -840,10 +824,6 @@ public:
 	int get_over_gizmo_handle() const { return over_gizmo_handle; }
 	void set_over_gizmo_handle(int idx) { over_gizmo_handle = idx; }
 
-	// Simple way to turn off (expensive) gizmo generation
-	// especially for temporary objects in the editor.
-	static bool _prevent_gizmo_generation;
-
 	void set_can_preview(Camera *p_preview);
 	void set_message(String p_message, float p_time = 5);
 
@@ -902,7 +882,7 @@ public:
 protected:
 	int current_state;
 	List<EditorSpatialGizmo *> current_gizmos;
-	HashMap<String, Vector<Ref<Material3D>>> materials;
+	HashMap<String, Vector<Ref<SpatialMaterial>>> materials;
 
 	static void _bind_methods();
 	virtual bool has_gizmo(Spatial *p_spatial);
@@ -912,9 +892,9 @@ public:
 	void create_material(const String &p_name, const Color &p_color, bool p_billboard = false, bool p_on_top = false, bool p_use_vertex_color = false);
 	void create_icon_material(const String &p_name, const Ref<Texture> &p_texture, bool p_on_top = false, const Color &p_albedo = Color(1, 1, 1, 1));
 	void create_handle_material(const String &p_name, bool p_billboard = false, const Ref<Texture> &p_icon = nullptr);
-	void add_material(const String &p_name, Ref<Material3D> p_material);
+	void add_material(const String &p_name, Ref<SpatialMaterial> p_material);
 
-	Ref<Material3D> get_material(const String &p_name, const Ref<EditorSpatialGizmo> &p_gizmo = Ref<EditorSpatialGizmo>());
+	Ref<SpatialMaterial> get_material(const String &p_name, const Ref<EditorSpatialGizmo> &p_gizmo = Ref<EditorSpatialGizmo>());
 
 	virtual String get_name() const;
 	virtual int get_priority() const;
@@ -935,34 +915,6 @@ public:
 
 	EditorSpatialGizmoPlugin();
 	virtual ~EditorSpatialGizmoPlugin();
-};
-
-class ViewportNavigationControl : public Control {
-	GDCLASS(ViewportNavigationControl, Control);
-
-	SpatialEditorViewport *viewport = nullptr;
-	Vector2i focused_mouse_start;
-	Vector2 focused_pos;
-	bool hovered = false;
-	int focused_index = -1;
-	SpatialEditorViewport::NavigationMode nav_mode = SpatialEditorViewport::NavigationMode::NAVIGATION_NONE;
-
-	const float AXIS_CIRCLE_RADIUS = 30.0f * EDSCALE;
-
-protected:
-	static void _bind_methods();
-	void _notification(int p_what);
-	void _gui_input(Ref<InputEvent> p_event);
-	void _draw();
-	void _on_mouse_entered();
-	void _on_mouse_exited();
-	void _process_click(int p_index, Vector2 p_position, bool p_pressed);
-	void _process_drag(int p_index, Vector2 p_position, Vector2 p_relative_position);
-	void _update_navigation();
-
-public:
-	void set_navigation_mode(SpatialEditorViewport::NavigationMode p_nav_mode);
-	void set_viewport(SpatialEditorViewport *p_viewport);
 };
 
 #endif // SPATIAL_EDITOR_PLUGIN_H

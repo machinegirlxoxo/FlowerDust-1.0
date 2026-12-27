@@ -39,7 +39,6 @@
 #include "core/script_language.h"
 #include "core/translation.h"
 #include "core/version.h"
-#include "editor/editor_settings.h"
 #include "scene/resources/theme.h"
 
 static String _get_indent(const String &p_text) {
@@ -291,15 +290,8 @@ void DocData::generate(bool p_basic_types) {
 
 		List<PropertyInfo> properties;
 		List<PropertyInfo> own_properties;
-
-		// Special case for editor and project settings, so they can be documented.
-		if (name == "EditorSettings") {
-			// We don't create the full blown EditorSettings (+ config file) with `create()`,
-			// instead we just make a local instance to get default values.
-			Ref<EditorSettings> edset = memnew(EditorSettings);
-			edset->get_property_list(&properties);
-			own_properties = properties;
-		} else if (name == "ProjectSettings") {
+		if (name == "ProjectSettings") {
+			//special case for project settings, so settings can be documented
 			ProjectSettings::get_singleton()->get_property_list(&properties);
 			own_properties = properties;
 		} else {
@@ -333,13 +325,6 @@ void DocData::generate(bool p_basic_types) {
 
 			bool default_value_valid = false;
 			Variant default_value;
-
-			if (name == "EditorSettings") {
-				if (E->get().name == "resource_local_to_scene" || E->get().name == "resource_name" || E->get().name == "resource_path" || E->get().name == "script") {
-					// Don't include spurious properties in the generated EditorSettings class reference.
-					continue;
-				}
-			}
 
 			if (name == "ProjectSettings") {
 				// Special case for project settings, so that settings are not taken from the current project's settings

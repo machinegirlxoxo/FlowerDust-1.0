@@ -74,8 +74,6 @@ godot_vector2 GDAPI godot_transform2d_get_origin(const godot_transform2d *p_self
 
 godot_vector2 GDAPI godot_transform2d_get_scale(const godot_transform2d *p_self);
 
-godot_real GDAPI godot_transform2d_determinant(const godot_transform2d *p_self);
-
 godot_transform2d GDAPI godot_transform2d_orthonormalized(const godot_transform2d *p_self);
 
 godot_transform2d GDAPI godot_transform2d_rotated(const godot_transform2d *p_self, const godot_real p_phi);

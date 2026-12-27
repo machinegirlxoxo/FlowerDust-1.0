@@ -52,14 +52,6 @@ class Spatial : public Node {
 	GDCLASS(Spatial, Node);
 	OBJ_CATEGORY("3D");
 
-public:
-	enum MergingMode : unsigned int {
-		MERGING_MODE_INHERIT,
-		MERGING_MODE_OFF,
-		MERGING_MODE_ON
-	};
-
-private:
 	// optionally stored if we need to do interpolation
 	// client side (i.e. not in VisualServer) so interpolated transforms
 	// can be read back with get_global_transform_interpolated()
@@ -90,8 +82,6 @@ private:
 
 		Viewport *viewport;
 
-		MergingMode merging_mode : 2;
-
 		bool toplevel_active : 1;
 		bool toplevel : 1;
 		bool inside_world : 1;
@@ -108,14 +98,11 @@ private:
 		bool visible : 1;
 		bool disable_scale : 1;
 
-		bool merging_allowed : 1;
-
 		int children_lock;
 		Spatial *parent;
 		List<Spatial *> children;
 		List<Spatial *>::Element *C;
 
-		float lod_range = 10.0f;
 		ClientPhysicsInterpolationData *client_physics_interpolation_data;
 
 #ifdef TOOLS_ENABLED
@@ -131,7 +118,6 @@ private:
 	void _propagate_transform_changed(Spatial *p_origin);
 
 	void _propagate_visibility_changed();
-	void _propagate_merging_allowed(bool p_merging_allowed);
 
 protected:
 	_FORCE_INLINE_ void set_ignore_transform_notification(bool p_ignore) { data.ignore_notification = p_ignore; }
@@ -234,10 +220,6 @@ public:
 	void set_notify_local_transform(bool p_enable);
 	bool is_local_transform_notification_enabled() const;
 
-	void set_merging_mode(MergingMode p_mode);
-	MergingMode get_merging_mode() const { return data.merging_mode; }
-	_FORCE_INLINE_ bool is_merging_allowed() const { return data.merging_allowed; }
-
 	void orthonormalize();
 	void set_identity();
 
@@ -248,9 +230,6 @@ public:
 	bool is_visible_in_tree() const;
 
 	void force_update_transform();
-
-	void set_lod_range(float p_range);
-	float get_lod_range() const { return data.lod_range; }
 
 	Spatial();
 	~Spatial();

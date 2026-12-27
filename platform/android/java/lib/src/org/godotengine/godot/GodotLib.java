@@ -32,7 +32,6 @@ package org.godotengine.godot;
 
 import org.godotengine.godot.io.directory.DirectoryAccessHandler;
 import org.godotengine.godot.io.file.FileAccessHandler;
-import org.godotengine.godot.tts.GodotTTS;
 import org.godotengine.godot.utils.GodotNetUtils;
 
 import android.app.Activity;
@@ -65,7 +64,7 @@ public class GodotLib {
 	 * Invoked on the GL thread to complete setup for the Godot native layer logic.
 	 * @param p_cmdline Command line arguments used to configure Godot native layer components.
 	 */
-	public static native boolean setup(String[] p_cmdline, GodotTTS tts);
+	public static native void setup(String[] p_cmdline);
 
 	/**
 	 * Invoked on the GL thread when the underlying Android surface has changed size.
@@ -82,7 +81,7 @@ public class GodotLib {
 	public static native void newcontext();
 
 	/**
-	 * Forward {@link Activity#onBackPressed()} event.
+	 * Forward {@link Activity#onBackPressed()} event from the main thread to the GL thread.
 	 */
 	public static native void back();
 
@@ -93,65 +92,63 @@ public class GodotLib {
 	public static native boolean step();
 
 	/**
-	 * TTS callback.
+	 * Forward touch events from the main thread to the GL thread.
 	 */
-	public static native void ttsCallback(int event, int id, int pos);
+	public static native void touch(int inputDevice, int event, int pointer, int pointerCount, float[] positions);
+	public static native void touch(int inputDevice, int event, int pointer, int pointerCount, float[] positions, int buttonsMask);
+	public static native void touch(int inputDevice, int event, int pointer, int pointerCount, float[] positions, int buttonsMask, float verticalFactor, float horizontalFactor);
 
 	/**
-	 * Forward touch events.
+	 * Forward hover events from the main thread to the GL thread.
 	 */
-	public static native void dispatchTouchEvent(int event, int pointer, int pointerCount, float[] positions, boolean doubleTap);
+	public static native void hover(int type, float x, float y);
 
 	/**
-	 * Dispatch mouse events
+	 * Forward double_tap events from the main thread to the GL thread.
 	 */
-	public static native void dispatchMouseEvent(int event, int buttonMask, float x, float y, float deltaX, float deltaY, boolean doubleClick, boolean sourceMouseRelative);
-
-	public static native void magnify(float x, float y, float factor);
-
-	public static native void pan(float x, float y, float deltaX, float deltaY);
+	public static native void doubleTap(int buttonMask, int x, int y);
 
 	/**
-	 * Forward accelerometer sensor events.
+	 * Forward accelerometer sensor events from the main thread to the GL thread.
 	 * @see android.hardware.SensorEventListener#onSensorChanged(SensorEvent)
 	 */
 	public static native void accelerometer(float x, float y, float z);
 
 	/**
-	 * Forward gravity sensor events.
+	 * Forward gravity sensor events from the main thread to the GL thread.
 	 * @see android.hardware.SensorEventListener#onSensorChanged(SensorEvent)
 	 */
 	public static native void gravity(float x, float y, float z);
 
 	/**
-	 * Forward magnetometer sensor events.
+	 * Forward magnetometer sensor events from the main thread to the GL thread.
 	 * @see android.hardware.SensorEventListener#onSensorChanged(SensorEvent)
 	 */
 	public static native void magnetometer(float x, float y, float z);
 
 	/**
-	 * Forward gyroscope sensor events.
+	 * Forward gyroscope sensor events from the main thread to the GL thread.
 	 * @see android.hardware.SensorEventListener#onSensorChanged(SensorEvent)
 	 */
 	public static native void gyroscope(float x, float y, float z);
 
 	/**
-	 * Forward regular key events.
+	 * Forward regular key events from the main thread to the GL thread.
 	 */
-	public static native void key(int p_scancode, int p_physical_scancode, int p_unicode, boolean p_pressed);
+	public static native void key(int p_keycode, int p_scancode, int p_unicode_char, boolean p_pressed);
 
 	/**
-	 * Forward game device's key events.
+	 * Forward game device's key events from the main thread to the GL thread.
 	 */
 	public static native void joybutton(int p_device, int p_but, boolean p_pressed);
 
 	/**
-	 * Forward joystick devices axis motion events.
+	 * Forward joystick devices axis motion events from the main thread to the GL thread.
 	 */
 	public static native void joyaxis(int p_device, int p_axis, float p_value);
 
 	/**
-	 * Forward joystick devices hat motion events.
+	 * Forward joystick devices hat motion events from the main thread to the GL thread.
 	 */
 	public static native void joyhat(int p_device, int p_hat_x, int p_hat_y);
 
@@ -178,13 +175,6 @@ public class GodotLib {
 	 * @return String value of the property
 	 */
 	public static native String getGlobal(String p_key);
-
-	/**
-	 * Used to access Godot's editor settings.
-	 * @param settingKey Setting key
-	 * @return String value of the setting
-	 */
-	public static native String getEditorSetting(String settingKey);
 
 	/**
 	 * Invoke method |p_method| on the Godot object specified by |p_id|

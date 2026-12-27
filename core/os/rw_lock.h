@@ -34,7 +34,6 @@
 #include "core/error_list.h"
 
 #if !defined(NO_THREADS)
-#include "core/typedefs.h"
 
 #include <shared_mutex>
 
@@ -42,33 +41,33 @@ class RWLock {
 	mutable std::shared_timed_mutex mutex;
 
 public:
-	// Lock the RWLock, block if locked by someone else.
-	_ALWAYS_INLINE_ void read_lock() const {
+	// Lock the rwlock, block if locked by someone else
+	void read_lock() const {
 		mutex.lock_shared();
 	}
 
-	// Unlock the RWLock, let other threads continue.
-	_ALWAYS_INLINE_ void read_unlock() const {
+	// Unlock the rwlock, let other threads continue
+	void read_unlock() const {
 		mutex.unlock_shared();
 	}
 
-	// Attempt to lock the RWLock for reading. True on success, false means it can't lock.
-	_ALWAYS_INLINE_ Error read_try_lock() const {
+	// Attempt to lock the rwlock, OK on success, ERR_BUSY means it can't lock.
+	Error read_try_lock() const {
 		return mutex.try_lock_shared() ? OK : ERR_BUSY;
 	}
 
-	// Lock the RWLock, block if locked by someone else.
-	_ALWAYS_INLINE_ void write_lock() {
+	// Lock the rwlock, block if locked by someone else
+	void write_lock() {
 		mutex.lock();
 	}
 
-	// Unlock the RWLock, let other threads continue.
-	_ALWAYS_INLINE_ void write_unlock() {
+	// Unlock the rwlock, let other thwrites continue
+	void write_unlock() {
 		mutex.unlock();
 	}
 
-	// Attempt to lock the RWLock for writing. True on success, false means it can't lock.
-	_ALWAYS_INLINE_ Error write_try_lock() {
+	// Attempt to lock the rwlock, OK on success, ERR_BUSY means it can't lock.
+	Error write_try_lock() {
 		return mutex.try_lock() ? OK : ERR_BUSY;
 	}
 };
@@ -92,11 +91,11 @@ class RWLockRead {
 	const RWLock &lock;
 
 public:
-	_ALWAYS_INLINE_ RWLockRead(const RWLock &p_lock) :
+	RWLockRead(const RWLock &p_lock) :
 			lock(p_lock) {
 		lock.read_lock();
 	}
-	_ALWAYS_INLINE_ ~RWLockRead() {
+	~RWLockRead() {
 		lock.read_unlock();
 	}
 };
@@ -105,11 +104,11 @@ class RWLockWrite {
 	RWLock &lock;
 
 public:
-	_ALWAYS_INLINE_ RWLockWrite(RWLock &p_lock) :
+	RWLockWrite(RWLock &p_lock) :
 			lock(p_lock) {
 		lock.write_lock();
 	}
-	_ALWAYS_INLINE_ ~RWLockWrite() {
+	~RWLockWrite() {
 		lock.write_unlock();
 	}
 };

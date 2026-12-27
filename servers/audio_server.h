@@ -208,9 +208,9 @@ private:
 
 		struct Effect {
 			Ref<AudioEffect> effect;
-			bool enabled = false;
+			bool enabled;
 #ifdef DEBUG_ENABLED
-			uint64_t prof_time = 0;
+			uint64_t prof_time;
 #endif
 		};
 

@@ -195,15 +195,12 @@ void ColorPicker::_html_entered(const String &p_html) {
 		return;
 	}
 
-	Color previous_color = color;
+	float last_alpha = color.a;
 	color = Color::html(p_html);
 	if (!is_editing_alpha()) {
-		color.a = previous_color.a;
+		color.a = last_alpha;
 	}
 
-	if (color == previous_color) {
-		return;
-	}
 	if (!is_inside_tree()) {
 		return;
 	}

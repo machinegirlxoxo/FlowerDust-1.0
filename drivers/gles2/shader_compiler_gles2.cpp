@@ -229,18 +229,17 @@ void ShaderCompilerGLES2::_dump_function_deps(const SL::ShaderNode *p_node, cons
 
 	ERR_FAIL_COND(fidx == -1);
 
-	for (int ufidx = 0; ufidx < p_node->functions[fidx].uses_function.size(); ufidx++) {
-		StringName function_name = p_node->functions[fidx].uses_function[ufidx];
-		if (r_added.has(function_name)) {
+	for (Set<StringName>::Element *E = p_node->functions[fidx].uses_function.front(); E; E = E->next()) {
+		if (r_added.has(E->get())) {
 			continue;
 		}
 
-		_dump_function_deps(p_node, function_name, p_func_code, r_to_add, r_added);
+		_dump_function_deps(p_node, E->get(), p_func_code, r_to_add, r_added);
 
 		SL::FunctionNode *fnode = nullptr;
 
 		for (int i = 0; i < p_node->functions.size(); i++) {
-			if (p_node->functions[i].name == function_name) {
+			if (p_node->functions[i].name == E->get()) {
 				fnode = p_node->functions[i].function;
 				break;
 			}
@@ -273,9 +272,9 @@ void ShaderCompilerGLES2::_dump_function_deps(const SL::ShaderNode *p_node, cons
 
 		header += ")\n";
 		r_to_add += header.as_string();
-		r_to_add += p_func_code[function_name];
+		r_to_add += p_func_code[E->get()];
 
-		r_added.insert(function_name);
+		r_added.insert(E->get());
 	}
 }
 
@@ -1159,10 +1158,6 @@ ShaderCompilerGLES2::ShaderCompilerGLES2() {
 	//actions[VS::SHADER_SPATIAL].renames["DEPTH"] = "gl_FragDepth";
 	actions[VS::SHADER_SPATIAL].renames["ALPHA_SCISSOR"] = "alpha_scissor";
 	actions[VS::SHADER_SPATIAL].renames["OUTPUT_IS_SRGB"] = "SHADER_IS_SRGB";
-	actions[VS::SHADER_SPATIAL].renames["NODE_POSITION_WORLD"] = "world_transform[3].xyz";
-	actions[VS::SHADER_SPATIAL].renames["CAMERA_POSITION_WORLD"] = "camera_matrix[3].xyz";
-	actions[VS::SHADER_SPATIAL].renames["CAMERA_DIRECTION_WORLD"] = "camera_inverse_matrix[3].xyz";
-	actions[VS::SHADER_SPATIAL].renames["NODE_POSITION_VIEW"] = "(camera_inverse_matrix * world_transform)[3].xyz";
 
 	//for light
 	actions[VS::SHADER_SPATIAL].renames["VIEW"] = "view";

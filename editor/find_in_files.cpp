@@ -431,7 +431,8 @@ void FindInFilesDialog::set_find_in_files_mode(FindInFilesMode p_mode) {
 }
 
 String FindInFilesDialog::get_search_text() const {
-	return _search_text_line_edit->get_text();
+	String text = _search_text_line_edit->get_text();
+	return text.strip_edges();
 }
 
 String FindInFilesDialog::get_replace_text() const {

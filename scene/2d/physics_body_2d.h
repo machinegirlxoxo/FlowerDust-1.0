@@ -347,6 +347,7 @@ public:
 	bool is_sync_to_physics_enabled() const;
 
 	KinematicBody2D();
+	~KinematicBody2D();
 };
 
 VARIANT_ENUM_CAST(KinematicBody2D::MovingPlatformApplyVelocityOnLeave);
@@ -354,7 +355,7 @@ VARIANT_ENUM_CAST(KinematicBody2D::MovingPlatformApplyVelocityOnLeave);
 class KinematicCollision2D : public Reference {
 	GDCLASS(KinematicCollision2D, Reference);
 
-	ObjectID owner_id;
+	KinematicBody2D *owner;
 	friend class KinematicBody2D;
 	KinematicBody2D::Collision collision;
 

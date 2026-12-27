@@ -168,11 +168,7 @@
 // MARK: Orientation
 
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures {
-	if (GLOBAL_GET("display/window/ios/suppress_ui_gesture")) {
-		return UIRectEdgeAll;
-	} else {
-		return UIRectEdgeNone;
-	}
+	return UIRectEdgeAll;
 }
 
 - (BOOL)shouldAutorotate {
@@ -214,11 +210,7 @@
 }
 
 - (BOOL)prefersStatusBarHidden {
-	if (GLOBAL_GET("display/window/ios/hide_status_bar")) {
-		return YES;
-	} else {
-		return NO;
-	}
+	return YES;
 }
 
 - (BOOL)prefersHomeIndicatorAutoHidden {

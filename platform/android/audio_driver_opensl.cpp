@@ -276,8 +276,7 @@ Error AudioDriverOpenSL::capture_start() {
 		return capture_init_device();
 	}
 
-	WARN_PRINT("Unable to start audio capture - No RECORD_AUDIO permission");
-	return ERR_UNAUTHORIZED;
+	return OK;
 }
 
 Error AudioDriverOpenSL::capture_stop() {

@@ -278,7 +278,7 @@ void FileAccessZip::seek_end(int64_t p_position) {
 
 uint64_t FileAccessZip::get_position() const {
 	ERR_FAIL_COND_V(!zfile, 0);
-	return unztell64(zfile);
+	return unztell(zfile);
 }
 
 uint64_t FileAccessZip::get_len() const {

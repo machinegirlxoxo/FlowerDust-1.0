@@ -256,7 +256,9 @@ void RayCast2D::add_exception_rid(const RID &p_rid) {
 void RayCast2D::add_exception(const Object *p_object) {
 	ERR_FAIL_NULL(p_object);
 	const CollisionObject2D *co = Object::cast_to<CollisionObject2D>(p_object);
-	ERR_FAIL_COND_MSG(!co, "The passed Node must be an instance of CollisionObject2D.");
+	if (!co) {
+		return;
+	}
 	add_exception_rid(co->get_rid());
 }
 
@@ -267,7 +269,9 @@ void RayCast2D::remove_exception_rid(const RID &p_rid) {
 void RayCast2D::remove_exception(const Object *p_object) {
 	ERR_FAIL_NULL(p_object);
 	const CollisionObject2D *co = Object::cast_to<CollisionObject2D>(p_object);
-	ERR_FAIL_COND_MSG(!co, "The passed Node must be an instance of CollisionObject2D.");
+	if (!co) {
+		return;
+	}
 	remove_exception_rid(co->get_rid());
 }
 

@@ -57,17 +57,18 @@ void AndroidInputHandler::_set_key_modifier_state(Ref<InputEventWithModifiers> e
 	ev->set_control(control_mem);
 }
 
-void AndroidInputHandler::process_key_event(int p_scancode, int p_physical_scancode, int p_unicode, bool p_pressed) {
+void AndroidInputHandler::process_event(Ref<InputEvent> &p_event) {
+	input->parse_input_event(p_event);
+}
+
+void AndroidInputHandler::process_key_event(int p_keycode, int p_scancode, int p_unicode_char, bool p_pressed) {
 	Ref<InputEventKey> ev;
 	ev.instance();
+	int val = p_unicode_char;
+	unsigned int scancode = android_get_keysym(p_keycode);
+	unsigned int phy_scancode = android_get_keysym(p_scancode);
 
-	unsigned int physical_scancode = godot_code_from_android_code(p_physical_scancode);
-	unsigned int scancode = physical_scancode;
-	if (p_scancode != 0) {
-		scancode = godot_code_from_unicode(p_scancode);
-	}
-
-	switch (physical_scancode) {
+	switch (scancode) {
 		case KEY_SHIFT: {
 			shift_mem = p_pressed;
 		} break;
@@ -80,18 +81,25 @@ void AndroidInputHandler::process_key_event(int p_scancode, int p_physical_scanc
 		case KEY_META: {
 			meta_mem = p_pressed;
 		} break;
-		default:
-			break;
 	}
 
 	ev->set_scancode(scancode);
-	ev->set_physical_scancode(physical_scancode);
-	ev->set_unicode(p_unicode);
+	ev->set_physical_scancode(phy_scancode);
+
+	ev->set_unicode(val);
 	ev->set_pressed(p_pressed);
 
 	_set_key_modifier_state(ev);
 
-	if (p_physical_scancode == AKEYCODE_BACK) {
+	if (val == '\n') {
+		ev->set_scancode(KEY_ENTER);
+	} else if (val == 61448) {
+		ev->set_scancode(KEY_BACKSPACE);
+		ev->set_unicode(KEY_BACKSPACE);
+	} else if (val == 61453) {
+		ev->set_scancode(KEY_ENTER);
+		ev->set_unicode(KEY_ENTER);
+	} else if (p_scancode == 4) {
 		if (MainLoop *main_loop = OS::get_singleton()->get_main_loop()) {
 			main_loop->call_deferred("notification", MainLoop::NOTIFICATION_WM_GO_BACK_REQUEST);
 		}
@@ -100,38 +108,20 @@ void AndroidInputHandler::process_key_event(int p_scancode, int p_physical_scanc
 	input->parse_input_event(ev);
 }
 
-void AndroidInputHandler::_cancel_all_touch() {
-	_parse_all_touch(false, true);
-	touch.clear();
-}
-
-void AndroidInputHandler::_parse_all_touch(bool p_pressed, bool p_canceled, bool p_double_tap) {
-	if (touch.size()) {
-		//end all if exist
-		for (int i = 0; i < touch.size(); i++) {
-			Ref<InputEventScreenTouch> ev;
-			ev.instance();
-			ev->set_index(touch[i].id);
-			ev->set_pressed(p_pressed);
-			ev->set_canceled(p_canceled);
-			ev->set_position(touch[i].pos);
-			ev->set_double_tap(p_double_tap);
-			input->parse_input_event(ev);
-		}
-	}
-}
-
-void AndroidInputHandler::_release_all_touch() {
-	_parse_all_touch(false);
-	touch.clear();
-}
-
-void AndroidInputHandler::process_touch_event(int p_event, int p_pointer, const Vector<TouchPos> &p_points, bool p_double_tap) {
+void AndroidInputHandler::process_touch(int p_event, int p_pointer, const Vector<TouchPos> &p_points) {
 	switch (p_event) {
 		case AMOTION_EVENT_ACTION_DOWN: { //gesture begin
-			// Release any remaining touches or mouse event
-			_release_mouse_event_info();
-			_release_all_touch();
+			if (touch.size()) {
+				//end all if exist
+				for (int i = 0; i < touch.size(); i++) {
+					Ref<InputEventScreenTouch> ev;
+					ev.instance();
+					ev->set_index(touch[i].id);
+					ev->set_pressed(false);
+					ev->set_position(touch[i].pos);
+					input->parse_input_event(ev);
+				}
+			}
 
 			touch.resize(p_points.size());
 			for (int i = 0; i < p_points.size(); i++) {
@@ -140,13 +130,18 @@ void AndroidInputHandler::process_touch_event(int p_event, int p_pointer, const 
 			}
 
 			//send touch
-			_parse_all_touch(true, false, p_double_tap);
+			for (int i = 0; i < touch.size(); i++) {
+				Ref<InputEventScreenTouch> ev;
+				ev.instance();
+				ev->set_index(touch[i].id);
+				ev->set_pressed(true);
+				ev->set_position(touch[i].pos);
+				input->parse_input_event(ev);
+			}
 
 		} break;
 		case AMOTION_EVENT_ACTION_MOVE: { //motion
-			if (touch.size() != p_points.size()) {
-				return;
-			}
+			ERR_FAIL_COND(touch.size() != p_points.size());
 
 			for (int i = 0; i < touch.size(); i++) {
 				int idx = -1;
@@ -173,11 +168,20 @@ void AndroidInputHandler::process_touch_event(int p_event, int p_pointer, const 
 			}
 
 		} break;
-		case AMOTION_EVENT_ACTION_CANCEL: {
-			_cancel_all_touch();
-		} break;
+		case AMOTION_EVENT_ACTION_CANCEL:
 		case AMOTION_EVENT_ACTION_UP: { //release
-			_release_all_touch();
+			if (touch.size()) {
+				//end all if exist
+				for (int i = 0; i < touch.size(); i++) {
+					Ref<InputEventScreenTouch> ev;
+					ev.instance();
+					ev->set_index(touch[i].id);
+					ev->set_pressed(false);
+					ev->set_position(touch[i].pos);
+					input->parse_input_event(ev);
+				}
+				touch.clear();
+			}
 		} break;
 		case AMOTION_EVENT_ACTION_POINTER_DOWN: { // add touch
 			for (int i = 0; i < p_points.size(); i++) {
@@ -215,128 +219,73 @@ void AndroidInputHandler::process_touch_event(int p_event, int p_pointer, const 
 	}
 }
 
-void AndroidInputHandler::_cancel_mouse_event_info(bool p_source_mouse_relative) {
-	buttons_state = 0;
-	_parse_mouse_event_info(0, false, true, false, p_source_mouse_relative);
-	mouse_event_info.valid = false;
-}
-
-void AndroidInputHandler::_parse_mouse_event_info(int buttons_mask, bool p_pressed, bool p_canceled, bool p_double_click, bool p_source_mouse_relative) {
-	if (!mouse_event_info.valid) {
-		return;
-	}
-
-	Ref<InputEventMouseButton> ev;
-	ev.instance();
-	_set_key_modifier_state(ev);
-	if (p_source_mouse_relative) {
-		ev->set_position(hover_prev_pos);
-		ev->set_global_position(hover_prev_pos);
-	} else {
-		ev->set_position(mouse_event_info.pos);
-		ev->set_global_position(mouse_event_info.pos);
-		hover_prev_pos = mouse_event_info.pos;
-	}
-	ev->set_pressed(p_pressed);
-	ev->set_canceled(p_canceled);
-	int changed_button_mask = buttons_state ^ buttons_mask;
-
-	buttons_state = buttons_mask;
-
-	ev->set_button_index(_button_index_from_mask(changed_button_mask));
-	ev->set_button_mask(buttons_mask);
-	ev->set_doubleclick(p_double_click);
-	input->parse_input_event(ev);
-}
-
-void AndroidInputHandler::_release_mouse_event_info(bool p_source_mouse_relative) {
-	_parse_mouse_event_info(0, false, false, false, p_source_mouse_relative);
-	mouse_event_info.valid = false;
-}
-
-void AndroidInputHandler::process_mouse_event(int p_event_action, int p_event_android_buttons_mask, Point2 p_event_pos, Vector2 p_delta, bool p_double_click, bool p_source_mouse_relative) {
-	int event_buttons_mask = _android_button_mask_to_godot_button_mask(p_event_android_buttons_mask);
-	switch (p_event_action) {
+void AndroidInputHandler::process_hover(int p_type, Point2 p_pos) {
+	// https://developer.android.com/reference/android/view/MotionEvent.html#ACTION_HOVER_ENTER
+	switch (p_type) {
 		case AMOTION_EVENT_ACTION_HOVER_MOVE: // hover move
 		case AMOTION_EVENT_ACTION_HOVER_ENTER: // hover enter
 		case AMOTION_EVENT_ACTION_HOVER_EXIT: { // hover exit
-			// https://developer.android.com/reference/android/view/MotionEvent.html#ACTION_HOVER_ENTER
 			Ref<InputEventMouseMotion> ev;
 			ev.instance();
 			_set_key_modifier_state(ev);
-			ev->set_position(p_event_pos);
-			ev->set_global_position(p_event_pos);
-			ev->set_relative(p_event_pos - hover_prev_pos);
+			ev->set_position(p_pos);
+			ev->set_global_position(p_pos);
+			ev->set_relative(p_pos - hover_prev_pos);
 			input->parse_input_event(ev);
-			hover_prev_pos = p_event_pos;
+			hover_prev_pos = p_pos;
 		} break;
+	}
+}
 
-		case AMOTION_EVENT_ACTION_DOWN:
-		case AMOTION_EVENT_ACTION_BUTTON_PRESS: {
-			// Release any remaining touches or mouse event
-			_release_mouse_event_info();
-			_release_all_touch();
-
-			mouse_event_info.valid = true;
-			mouse_event_info.pos = p_event_pos;
-			_parse_mouse_event_info(event_buttons_mask, true, false, p_double_click, p_source_mouse_relative);
-		} break;
-
-		case AMOTION_EVENT_ACTION_CANCEL: {
-			_cancel_mouse_event_info(p_source_mouse_relative);
-		} break;
-
-		case AMOTION_EVENT_ACTION_UP:
+void AndroidInputHandler::process_mouse_event(int event_action, int event_android_buttons_mask, Point2 event_pos, float event_vertical_factor, float event_horizontal_factor) {
+	int event_buttons_mask = _android_button_mask_to_godot_button_mask(event_android_buttons_mask);
+	switch (event_action) {
+		case AMOTION_EVENT_ACTION_BUTTON_PRESS:
 		case AMOTION_EVENT_ACTION_BUTTON_RELEASE: {
-			_release_mouse_event_info(p_source_mouse_relative);
-		} break;
-
-		case AMOTION_EVENT_ACTION_MOVE: {
-			if (!mouse_event_info.valid) {
-				return;
-			}
-
-			Ref<InputEventMouseMotion> ev;
+			Ref<InputEventMouseButton> ev;
 			ev.instance();
 			_set_key_modifier_state(ev);
-			if (p_source_mouse_relative) {
-				ev->set_position(hover_prev_pos);
-				ev->set_global_position(hover_prev_pos);
-				ev->set_relative(p_event_pos);
-			} else {
-				ev->set_position(p_event_pos);
-				ev->set_global_position(p_event_pos);
-				ev->set_relative(p_event_pos - hover_prev_pos);
-				mouse_event_info.pos = p_event_pos;
-				hover_prev_pos = p_event_pos;
-			}
+			ev->set_position(event_pos);
+			ev->set_global_position(event_pos);
+			ev->set_pressed(event_action == AMOTION_EVENT_ACTION_BUTTON_PRESS);
+			int changed_button_mask = buttons_state ^ event_buttons_mask;
+
+			buttons_state = event_buttons_mask;
+
+			ev->set_button_index(_button_index_from_mask(changed_button_mask));
 			ev->set_button_mask(event_buttons_mask);
 			input->parse_input_event(ev);
 		} break;
 
+		case AMOTION_EVENT_ACTION_MOVE: {
+			Ref<InputEventMouseMotion> ev;
+			ev.instance();
+			_set_key_modifier_state(ev);
+			ev->set_position(event_pos);
+			ev->set_global_position(event_pos);
+			ev->set_relative(event_pos - hover_prev_pos);
+			ev->set_button_mask(event_buttons_mask);
+			input->parse_input_event(ev);
+			hover_prev_pos = event_pos;
+		} break;
 		case AMOTION_EVENT_ACTION_SCROLL: {
 			Ref<InputEventMouseButton> ev;
 			ev.instance();
 			_set_key_modifier_state(ev);
-			if (p_source_mouse_relative) {
-				ev->set_position(hover_prev_pos);
-				ev->set_global_position(hover_prev_pos);
-			} else {
-				ev->set_position(p_event_pos);
-				ev->set_global_position(p_event_pos);
-			}
+			ev->set_position(event_pos);
+			ev->set_global_position(event_pos);
 			ev->set_pressed(true);
 			buttons_state = event_buttons_mask;
-			if (p_delta.y > 0) {
-				_wheel_button_click(event_buttons_mask, ev, BUTTON_WHEEL_UP, p_delta.y);
-			} else if (p_delta.y < 0) {
-				_wheel_button_click(event_buttons_mask, ev, BUTTON_WHEEL_DOWN, -p_delta.y);
+			if (event_vertical_factor > 0) {
+				_wheel_button_click(event_buttons_mask, ev, BUTTON_WHEEL_UP, event_vertical_factor);
+			} else if (event_vertical_factor < 0) {
+				_wheel_button_click(event_buttons_mask, ev, BUTTON_WHEEL_DOWN, -event_vertical_factor);
 			}
 
-			if (p_delta.x > 0) {
-				_wheel_button_click(event_buttons_mask, ev, BUTTON_WHEEL_RIGHT, p_delta.x);
-			} else if (p_delta.x < 0) {
-				_wheel_button_click(event_buttons_mask, ev, BUTTON_WHEEL_LEFT, -p_delta.x);
+			if (event_horizontal_factor > 0) {
+				_wheel_button_click(event_buttons_mask, ev, BUTTON_WHEEL_RIGHT, event_horizontal_factor);
+			} else if (event_horizontal_factor < 0) {
+				_wheel_button_click(event_buttons_mask, ev, BUTTON_WHEEL_LEFT, -event_horizontal_factor);
 			}
 		} break;
 	}
@@ -354,22 +303,18 @@ void AndroidInputHandler::_wheel_button_click(int event_buttons_mask, const Ref<
 	input->parse_input_event(evdd);
 }
 
-void AndroidInputHandler::process_magnify(Point2 p_pos, float p_factor) {
-	Ref<InputEventMagnifyGesture> magnify_event;
-	magnify_event.instance();
-	_set_key_modifier_state(magnify_event);
-	magnify_event->set_position(p_pos);
-	magnify_event->set_factor(p_factor);
-	input->parse_input_event(magnify_event);
-}
-
-void AndroidInputHandler::process_pan(Point2 p_pos, Vector2 p_delta) {
-	Ref<InputEventPanGesture> pan_event;
-	pan_event.instance();
-	_set_key_modifier_state(pan_event);
-	pan_event->set_position(p_pos);
-	pan_event->set_delta(p_delta);
-	input->parse_input_event(pan_event);
+void AndroidInputHandler::process_double_tap(int event_android_button_mask, Point2 p_pos) {
+	int event_button_mask = _android_button_mask_to_godot_button_mask(event_android_button_mask);
+	Ref<InputEventMouseButton> ev;
+	ev.instance();
+	_set_key_modifier_state(ev);
+	ev->set_position(p_pos);
+	ev->set_global_position(p_pos);
+	ev->set_pressed(event_button_mask != 0);
+	ev->set_button_index(_button_index_from_mask(event_button_mask));
+	ev->set_button_mask(event_button_mask);
+	ev->set_doubleclick(true);
+	input->parse_input_event(ev);
 }
 
 int AndroidInputHandler::_button_index_from_mask(int button_mask) {

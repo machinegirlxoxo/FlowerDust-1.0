@@ -46,12 +46,8 @@ class AStar : public Reference {
 
 	struct Point {
 		Point() :
-				id(0),
-				enabled(false),
 				neighbours(4u),
-				unlinked_neighbours(4u),
-				prev_point(nullptr),
-				open_pass(0) {}
+				unlinked_neighbours(4u) {}
 
 		int id;
 		Vector3 pos;

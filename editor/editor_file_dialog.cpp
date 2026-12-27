@@ -1083,16 +1083,9 @@ EditorFileDialog::Access EditorFileDialog::get_access() const {
 }
 
 void EditorFileDialog::_make_dir_confirm() {
-	String dir_name = makedirname->get_text().strip_edges();
-	if (dir_name.begins_with(".")) {
-		mkdirerr->set_text(TTR("Could not use a name with a leading dot."));
-		mkdirerr->popup_centered_minsize(Size2(250, 50) * EDSCALE);
-		return;
-	}
-
-	Error err = dir_access->make_dir(dir_name);
+	Error err = dir_access->make_dir(makedirname->get_text().strip_edges());
 	if (err == OK) {
-		dir_access->change_dir(dir_name);
+		dir_access->change_dir(makedirname->get_text().strip_edges());
 		invalidate();
 		update_filters();
 		update_dir();

@@ -1,3 +1,18 @@
+buildscript {
+    apply from: 'app/config.gradle'
+
+    repositories {
+        google()
+        mavenCentral()
+        maven { url "https://plugins.gradle.org/m2/" }
+    }
+    dependencies {
+        classpath libraries.androidGradlePlugin
+        classpath libraries.kotlinGradlePlugin
+        classpath 'io.github.gradle-nexus:publish-plugin:1.1.0'
+    }
+}
+
 plugins {
     id 'io.github.gradle-nexus.publish-plugin'
 }
@@ -5,29 +20,17 @@ plugins {
 apply from: 'app/config.gradle'
 apply from: 'scripts/publish-root.gradle'
 
-ext {
-    PUBLISH_VERSION = getGodotPublishVersion()
-}
-
-group = ossrhGroupId
-version = PUBLISH_VERSION
-
 allprojects {
     repositories {
         google()
         mavenCentral()
-        gradlePluginPortal()
-        maven { url "https://plugins.gradle.org/m2/" }
     }
 }
 
 ext {
     supportedAbis = ["armv7", "arm64v8", "x86", "x86_64"]
+    supportedTargetsMap = [release: "release", dev: "debug", debug: "release_debug"]
     supportedFlavors = ["editor", "template"]
-    supportedTargetsMapByFlavors = [
-        "editor": [release: "release_debug", dev: "debug", debug: "release_debug"],
-        "template": [release: "release", dev: "debug", debug: "release_debug"]
-    ]
 
     // Used by gradle to specify which architecture to build for by default when running
     // `./gradlew build` (this command is usually used by Android Studio).
@@ -39,7 +42,6 @@ ext {
 
 def rootDir = "../../.."
 def binDir = "$rootDir/bin/"
-def androidEditorBuildsDir = "$binDir/android_editor_builds/"
 
 def getSconsTaskName(String flavor, String buildType, String abi) {
     return "compileGodotNativeLibs" + flavor.capitalize() + buildType.capitalize() + abi.capitalize()
@@ -160,24 +162,19 @@ task zipCustomBuild(type: Zip) {
     destinationDirectory = file(binDir)
 }
 
-/**
- * Returns true if the scons build tasks responsible for generating the Godot native shared
- * libraries should be excluded.
- */
-def excludeSconsBuildTasks() {
-    return !isAndroidStudio() && !project.hasProperty("generateNativeLibs")
-}
-
-/**
- * Generates the list of build tasks that should be excluded from the build process.\
- */
 def templateExcludedBuildTask() {
     // We exclude these gradle tasks so we can run the scons command manually.
     def excludedTasks = []
-    if (excludeSconsBuildTasks()) {
+    if (!isAndroidStudio()) {
         logger.lifecycle("Excluding Android studio build tasks")
         for (String flavor : supportedFlavors) {
-            for (String buildType : supportedTargetsMapByFlavors[flavor].keySet()) {
+            for (String buildType : supportedTargetsMap.keySet()) {
+                if (buildType == "release" && flavor == "editor") {
+                    // The editor can't be used with target=release as debugging tools are then not
+                    // included, and it would crash on errors instead of reporting them.
+                    continue
+                }
+
                 for (String abi : selectedAbis) {
                     excludedTasks += ":lib:" + getSconsTaskName(flavor, buildType, abi)
                 }
@@ -187,42 +184,23 @@ def templateExcludedBuildTask() {
     return excludedTasks
 }
 
-/**
- * Generates the build tasks for the given flavor
- * @param flavor Must be one of the supported flavors ('template' / 'editor')
- */
-def generateBuildTasks(String flavor = "template") {
-    if (!supportedFlavors.contains(flavor)) {
-        throw new GradleException("Invalid build flavor: $flavor")
-    }
-
+def templateBuildTasks() {
     def tasks = []
 
-    // Only build the apks and aar files for which we have native shared libraries unless we intend
-    // to run the scons build tasks.
-    boolean excludeSconsBuildTasks = excludeSconsBuildTasks()
-    boolean isTemplate = flavor == "template"
-    String libsDir = isTemplate ? "lib/libs/" : "lib/libs/tools/"
-    for (String target : supportedTargetsMapByFlavors[flavor].keySet()) {
-        File targetLibs = new File(libsDir + target)
-        if (!excludeSconsBuildTasks || (targetLibs != null
+    // Only build the apks and aar files for which we have native shared libraries.
+    for (String target : supportedTargetsMap.keySet()) {
+        File targetLibs = new File("lib/libs/" + target)
+        if (targetLibs != null
             && targetLibs.isDirectory()
             && targetLibs.listFiles() != null
-            && targetLibs.listFiles().length > 0)) {
+            && targetLibs.listFiles().length > 0) {
             String capitalizedTarget = target.capitalize()
-            if (isTemplate) {
-                // Copy the generated aar library files to the build directory.
-                tasks += "copy${capitalizedTarget}AARToAppModule"
-                // Copy the generated aar library files to the bin directory.
-                tasks += "copy${capitalizedTarget}AARToBin"
-                // Copy the prebuilt binary templates to the bin directory.
-                tasks += "copy${capitalizedTarget}BinaryToBin"
-            } else {
-                // Copy the generated editor apk to the bin directory.
-                tasks += "copyEditor${capitalizedTarget}ApkToBin"
-                // Copy the generated editor aab to the bin directory.
-                tasks += "copyEditor${capitalizedTarget}AabToBin"
-            }
+            // Copy the generated aar library files to the custom build directory.
+            tasks += "copy" + capitalizedTarget + "AARToAppModule"
+            // Copy the generated aar library files to the bin directory.
+            tasks += "copy" + capitalizedTarget + "AARToBin"
+            // Copy the prebuilt binary templates to the bin directory.
+            tasks += "copy" + capitalizedTarget + "BinaryToBin"
         } else {
             logger.lifecycle("No native shared libs for target $target. Skipping build.")
         }
@@ -236,58 +214,48 @@ def isAndroidStudio() {
     return sysProps != null && sysProps['idea.platform.prefix'] != null
 }
 
-task copyEditorReleaseApkToBin(type: Copy) {
-    dependsOn ':editor:assembleRelease'
-    from('editor/build/outputs/apk/release')
-    into(androidEditorBuildsDir)
-    include('android_editor-release*.apk')
-}
-
-task copyEditorReleaseAabToBin(type: Copy) {
-    dependsOn ':editor:bundleRelease'
-    from('editor/build/outputs/bundle/release')
-    into(androidEditorBuildsDir)
-    include('android_editor-release*.aab')
-}
-
-task copyEditorDebugApkToBin(type: Copy) {
+task copyEditorDebugBinaryToBin(type: Copy) {
     dependsOn ':editor:assembleDebug'
     from('editor/build/outputs/apk/debug')
-    into(androidEditorBuildsDir)
-    include('android_editor-debug.apk')
+    into(binDir)
+    include('android_editor.apk')
 }
 
-task copyEditorDebugAabToBin(type: Copy) {
-    dependsOn ':editor:bundleDebug'
-    from('editor/build/outputs/bundle/debug')
-    into(androidEditorBuildsDir)
-    include('android_editor-debug.aab')
-}
-
-task copyEditorDevApkToBin(type: Copy) {
+task copyEditorDevBinaryToBin(type: Copy) {
     dependsOn ':editor:assembleDev'
     from('editor/build/outputs/apk/dev')
-    into(androidEditorBuildsDir)
-    include('android_editor-dev.apk')
-}
-
-task copyEditorDevAabToBin(type: Copy) {
-    dependsOn ':editor:bundleDev'
-    from('editor/build/outputs/bundle/dev')
-    into(androidEditorBuildsDir)
-    include('android_editor-dev.aab')
+    into(binDir)
+    include('android_editor_dev.apk')
 }
 
 /**
  * Generate the Godot Editor Android apk.
  *
- * Note: Unless the 'generateNativeLibs` argument is specified, the Godot 'tools' shared libraries
- * must have been generated (via scons) prior to running this gradle task.
- * The task will only build the apk(s) for which the shared libraries is available.
+ * Note: The Godot 'tools' shared libraries must have been generated (via scons) prior to running
+ * this gradle task. The task will only build the apk(s) for which the shared libraries is
+ * available.
  */
 task generateGodotEditor {
     gradle.startParameter.excludedTaskNames += templateExcludedBuildTask()
-    dependsOn = generateBuildTasks("editor")
+
+    def tasks = []
+
+    for (String target : supportedTargetsMap.keySet()) {
+        if (target == "release") {
+            // The editor can't be used with target=release as debugging tools are then not
+            // included, and it would crash on errors instead of reporting them.
+            continue
+        }
+        File targetLibs = new File("lib/libs/tools/" + target)
+        if (targetLibs != null
+            && targetLibs.isDirectory()
+            && targetLibs.listFiles() != null
+            && targetLibs.listFiles().length > 0) {
+            tasks += "copyEditor${target.capitalize()}BinaryToBin"
+        }
+    }
+
+    dependsOn = tasks
 }
 
 /**
@@ -295,7 +263,7 @@ task generateGodotEditor {
  */
 task generateGodotTemplates {
     gradle.startParameter.excludedTaskNames += templateExcludedBuildTask()
-    dependsOn = generateBuildTasks("template")
+    dependsOn = templateBuildTasks()
 
     finalizedBy 'zipCustomBuild'
 }
@@ -305,10 +273,10 @@ task generateGodotTemplates {
  */
 task generateDevTemplate {
     // add parameter to set symbols to true
-    gradle.startParameter.projectProperties += [doNotStrip: "true"]
+    gradle.startParameter.projectProperties += [doNotStrip: true]
 
     gradle.startParameter.excludedTaskNames += templateExcludedBuildTask()
-    dependsOn = generateBuildTasks("template")
+    dependsOn = templateBuildTasks()
 
     finalizedBy 'zipCustomBuild'
 }
@@ -331,11 +299,9 @@ task cleanGodotEditor(type: Delete) {
     // Delete the generated binary apks
     delete("editor/build/outputs/apk")
 
-    // Delete the generated aab binaries
-    delete("editor/build/outputs/bundle")
-
-    // Delete the Godot editor apks & aabs in the Godot bin directory
-    delete(androidEditorBuildsDir)
+    // Delete the Godot editor apks in the Godot bin directory
+    delete("$binDir/android_editor.apk")
+    delete("$binDir/android_editor_dev.apk")
 }
 
 /**

@@ -1,12 +1,24 @@
 /**
  * \file cipher.c
  *
- * \brief Generic cipher wrapper for Mbed TLS
+ * \brief Generic cipher wrapper for mbed TLS
  *
  * \author Adriaan de Jong <dejong@fox-it.com>
  *
  *  Copyright The Mbed TLS Contributors
- *  SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-or-later
+ *  SPDX-License-Identifier: Apache-2.0
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License"); you may
+ *  not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ *  WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
  */
 
 #include "common.h"
@@ -18,7 +30,6 @@
 #include "mbedtls/platform_util.h"
 #include "mbedtls/error.h"
 #include "mbedtls/constant_time.h"
-#include "constant_time_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -737,17 +748,17 @@ static int get_pkcs_padding(unsigned char *input, size_t input_len,
     *data_len = input_len - padding_len;
 
     /* Avoid logical || since it results in a branch */
-    bad |= ~mbedtls_ct_size_mask_ge(input_len, padding_len);
-    bad |= mbedtls_ct_size_bool_eq(padding_len, 0);
+    bad |= padding_len > input_len;
+    bad |= padding_len == 0;
 
     /* The number of bytes checked must be independent of padding_len,
      * so pick input_len, which is usually 8 or 16 (one block) */
     pad_idx = input_len - padding_len;
     for (i = 0; i < input_len; i++) {
-        size_t mask = mbedtls_ct_size_mask_ge(i, pad_idx);
-        bad |= (input[i] ^ padding_len) & mask;
+        bad |= (input[i] ^ padding_len) * (i >= pad_idx);
     }
-    return -(int) mbedtls_ct_uint_if(bad, -MBEDTLS_ERR_CIPHER_INVALID_PADDING, 0);
+
+    return MBEDTLS_ERR_CIPHER_INVALID_PADDING * (bad != 0);
 }
 #endif /* MBEDTLS_CIPHER_PADDING_PKCS7 */
 
@@ -770,29 +781,24 @@ static void add_one_and_zeros_padding(unsigned char *output,
 static int get_one_and_zeros_padding(unsigned char *input, size_t input_len,
                                      size_t *data_len)
 {
-    unsigned int bad = 1;
+    size_t i;
+    unsigned char done = 0, prev_done, bad;
 
     if (NULL == input || NULL == data_len) {
         return MBEDTLS_ERR_CIPHER_BAD_INPUT_DATA;
     }
 
+    bad = 0x80;
     *data_len = 0;
-    size_t in_padding = ~0;
-
-    for (ptrdiff_t i = (ptrdiff_t) (input_len) - 1; i >= 0; i--) {
-        size_t is_nonzero = mbedtls_ct_uint_mask(input[i]);
-
-        size_t hit_first_nonzero = is_nonzero & in_padding;
-
-        *data_len = (*data_len & ~hit_first_nonzero) | ((size_t) i & hit_first_nonzero);
-
-        bad = mbedtls_ct_uint_if((unsigned int) hit_first_nonzero,
-                                 !mbedtls_ct_size_bool_eq(input[i], 0x80), bad);
-
-        in_padding = in_padding & ~is_nonzero;
+    for (i = input_len; i > 0; i--) {
+        prev_done = done;
+        done |= (input[i - 1] != 0);
+        *data_len |= (i - 1) * (done != prev_done);
+        bad ^= input[i - 1] * (done != prev_done);
     }
 
-    return -(int) mbedtls_ct_uint_if(bad, -MBEDTLS_ERR_CIPHER_INVALID_PADDING, 0);
+    return MBEDTLS_ERR_CIPHER_INVALID_PADDING * (bad != 0);
+
 }
 #endif /* MBEDTLS_CIPHER_PADDING_ONE_AND_ZEROS */
 
@@ -826,17 +832,16 @@ static int get_zeros_and_len_padding(unsigned char *input, size_t input_len,
     *data_len = input_len - padding_len;
 
     /* Avoid logical || since it results in a branch */
-    bad |= mbedtls_ct_size_mask_ge(padding_len, input_len + 1);
-    bad |= mbedtls_ct_size_bool_eq(padding_len, 0);
+    bad |= padding_len > input_len;
+    bad |= padding_len == 0;
 
     /* The number of bytes checked must be independent of padding_len */
     pad_idx = input_len - padding_len;
     for (i = 0; i < input_len - 1; i++) {
-        size_t mask = mbedtls_ct_size_mask_ge(i, pad_idx);
-        bad |= input[i] & mask;
+        bad |= input[i] * (i >= pad_idx);
     }
 
-    return -(int) mbedtls_ct_uint_if(bad, -MBEDTLS_ERR_CIPHER_INVALID_PADDING, 0);
+    return MBEDTLS_ERR_CIPHER_INVALID_PADDING * (bad != 0);
 }
 #endif /* MBEDTLS_CIPHER_PADDING_ZEROS_AND_LEN */
 
@@ -867,9 +872,8 @@ static int get_zeros_padding(unsigned char *input, size_t input_len,
     *data_len = 0;
     for (i = input_len; i > 0; i--) {
         prev_done = done;
-        done |= !mbedtls_ct_size_bool_eq(input[i-1], 0);
-        size_t mask = mbedtls_ct_size_mask(done ^ prev_done);
-        *data_len |= i & mask;
+        done |= (input[i-1] != 0);
+        *data_len |= i * (done != prev_done);
     }
 
     return 0;

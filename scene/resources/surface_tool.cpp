@@ -60,17 +60,17 @@ bool SurfaceTool::Vertex::operator==(const Vertex &p_vertex) const {
 		return false;
 	}
 
-	if (num_bones != p_vertex.num_bones) {
+	if (bones.size() != p_vertex.bones.size()) {
 		return false;
 	}
 
-	for (int i = 0; i < num_bones; i++) {
+	for (int i = 0; i < bones.size(); i++) {
 		if (bones[i] != p_vertex.bones[i]) {
 			return false;
 		}
 	}
 
-	for (int i = 0; i < num_bones; i++) {
+	for (int i = 0; i < weights.size(); i++) {
 		if (weights[i] != p_vertex.weights[i]) {
 			return false;
 		}
@@ -87,8 +87,8 @@ uint32_t SurfaceTool::VertexHasher::hash(const Vertex &p_vtx) {
 	h = hash_djb2_buffer((const uint8_t *)&p_vtx.uv, sizeof(real_t) * 2, h);
 	h = hash_djb2_buffer((const uint8_t *)&p_vtx.uv2, sizeof(real_t) * 2, h);
 	h = hash_djb2_buffer((const uint8_t *)&p_vtx.color, sizeof(real_t) * 4, h);
-	h = hash_djb2_buffer((const uint8_t *)p_vtx.bones, p_vtx.num_bones * sizeof(int16_t), h);
-	h = hash_djb2_buffer((const uint8_t *)p_vtx.weights, p_vtx.num_bones * sizeof(float), h);
+	h = hash_djb2_buffer((const uint8_t *)p_vtx.bones.ptr(), p_vtx.bones.size() * sizeof(int), h);
+	h = hash_djb2_buffer((const uint8_t *)p_vtx.weights.ptr(), p_vtx.weights.size() * sizeof(float), h);
 	return h;
 }
 
@@ -100,59 +100,6 @@ void SurfaceTool::begin(Mesh::PrimitiveType p_primitive) {
 	first = true;
 }
 
-bool SurfaceTool::_sanitize_last_bones_and_weights() {
-	const int expected_vertices = Vertex::MAX_BONES;
-
-	if ((last_bones.size() == expected_vertices) && (last_weights.size() == expected_vertices)) {
-		// already ideal
-		return true;
-	}
-	ERR_FAIL_COND_V(last_bones.size() != last_weights.size(), false);
-
-	int num_orig = last_weights.size();
-
-	if (num_orig < expected_vertices) {
-		//less than required, fill
-		for (int i = last_weights.size(); i < expected_vertices; i++) {
-			last_weights.push_back(0);
-			last_bones.push_back(0);
-		}
-	} else if (num_orig > expected_vertices) {
-		//more than required, sort, cap and normalize.
-		Vector<WeightSort> weights;
-		for (int i = 0; i < num_orig; i++) {
-			WeightSort ws;
-			ws.index = last_bones[i];
-			ws.weight = last_weights[i];
-			weights.push_back(ws);
-		}
-
-		//sort
-		weights.sort();
-		//cap
-		weights.resize(expected_vertices);
-		//renormalize
-		float total = 0;
-		for (int i = 0; i < expected_vertices; i++) {
-			total += weights[i].weight;
-		}
-
-		last_weights.resize(expected_vertices);
-		last_bones.resize(expected_vertices);
-
-		for (int i = 0; i < expected_vertices; i++) {
-			if (total > 0) {
-				last_weights.write[i] = weights[i].weight / total;
-			} else {
-				last_weights.write[i] = 0;
-			}
-			last_bones.write[i] = weights[i].index;
-		}
-	}
-
-	return true;
-}
-
 void SurfaceTool::add_vertex(const Vector3 &p_vertex) {
 	ERR_FAIL_COND(!begun);
 
@@ -162,16 +109,53 @@ void SurfaceTool::add_vertex(const Vector3 &p_vertex) {
 	vtx.normal = last_normal;
 	vtx.uv = last_uv;
 	vtx.uv2 = last_uv2;
+	vtx.weights = last_weights;
+	vtx.bones = last_bones;
 	vtx.tangent = last_tangent.normal;
 	vtx.binormal = last_normal.cross(last_tangent.normal).normalized() * last_tangent.d;
 
-	if (format & Mesh::ARRAY_FORMAT_WEIGHTS || format & Mesh::ARRAY_FORMAT_BONES) {
-		ERR_FAIL_COND(!_sanitize_last_bones_and_weights());
+	const int expected_vertices = 4;
 
-		vtx.num_bones = last_bones.size();
-		for (int n = 0; n < last_bones.size(); n++) {
-			vtx.bones[n] = last_bones[n];
-			vtx.weights[n] = last_weights[n];
+	if ((format & Mesh::ARRAY_FORMAT_WEIGHTS || format & Mesh::ARRAY_FORMAT_BONES) && (vtx.weights.size() != expected_vertices || vtx.bones.size() != expected_vertices)) {
+		//ensure vertices are the expected amount
+		ERR_FAIL_COND(vtx.weights.size() != vtx.bones.size());
+		if (vtx.weights.size() < expected_vertices) {
+			//less than required, fill
+			for (int i = vtx.weights.size(); i < expected_vertices; i++) {
+				vtx.weights.push_back(0);
+				vtx.bones.push_back(0);
+			}
+		} else if (vtx.weights.size() > expected_vertices) {
+			//more than required, sort, cap and normalize.
+			Vector<WeightSort> weights;
+			for (int i = 0; i < vtx.weights.size(); i++) {
+				WeightSort ws;
+				ws.index = vtx.bones[i];
+				ws.weight = vtx.weights[i];
+				weights.push_back(ws);
+			}
+
+			//sort
+			weights.sort();
+			//cap
+			weights.resize(expected_vertices);
+			//renormalize
+			float total = 0;
+			for (int i = 0; i < expected_vertices; i++) {
+				total += weights[i].weight;
+			}
+
+			vtx.weights.resize(expected_vertices);
+			vtx.bones.resize(expected_vertices);
+
+			for (int i = 0; i < expected_vertices; i++) {
+				if (total > 0) {
+					vtx.weights.write[i] = weights[i].weight / total;
+				} else {
+					vtx.weights.write[i] = 0;
+				}
+				vtx.bones.write[i] = weights[i].index;
+			}
 		}
 	}
 
@@ -239,7 +223,11 @@ void SurfaceTool::add_weights(const Vector<float> &p_weights) {
 
 void SurfaceTool::add_smooth_group(bool p_smooth) {
 	ERR_FAIL_COND(!begun);
-	smooth_groups[get_num_draw_vertices()] = p_smooth;
+	if (index_array.size()) {
+		smooth_groups[index_array.size()] = p_smooth;
+	} else {
+		smooth_groups[vertex_array.size()] = p_smooth;
+	}
 }
 
 void SurfaceTool::add_triangle_fan(const Vector<Vector3> &p_vertices, const Vector<Vector2> &p_uvs, const Vector<Color> &p_colors, const Vector<Vector2> &p_uv2s, const Vector<Vector3> &p_normals, const Vector<Plane> &p_tangents) {
@@ -297,15 +285,16 @@ Array SurfaceTool::commit_to_arrays() {
 				array.resize(varr_len);
 				PoolVector<Vector3>::Write w = array.write();
 
-				for (uint32_t n = 0; n < vertex_array.size(); n++) {
-					const Vertex &v = vertex_array[n];
+				int idx = 0;
+				for (List<Vertex>::Element *E = vertex_array.front(); E; E = E->next(), idx++) {
+					const Vertex &v = E->get();
 
 					switch (i) {
 						case Mesh::ARRAY_VERTEX: {
-							w[n] = v.vertex;
+							w[idx] = v.vertex;
 						} break;
 						case Mesh::ARRAY_NORMAL: {
-							w[n] = v.normal;
+							w[idx] = v.normal;
 						} break;
 					}
 				}
@@ -322,8 +311,8 @@ Array SurfaceTool::commit_to_arrays() {
 				PoolVector<Vector2>::Write w = array.write();
 
 				int idx = 0;
-				for (uint32_t n = 0; n < vertex_array.size(); n++, idx++) {
-					const Vertex &v = vertex_array[n];
+				for (List<Vertex>::Element *E = vertex_array.front(); E; E = E->next(), idx++) {
+					const Vertex &v = E->get();
 
 					switch (i) {
 						case Mesh::ARRAY_TEX_UV: {
@@ -344,8 +333,8 @@ Array SurfaceTool::commit_to_arrays() {
 				PoolVector<float>::Write w = array.write();
 
 				int idx = 0;
-				for (uint32_t n = 0; n < vertex_array.size(); n++, idx += 4) {
-					const Vertex &v = vertex_array[n];
+				for (List<Vertex>::Element *E = vertex_array.front(); E; E = E->next(), idx += 4) {
+					const Vertex &v = E->get();
 
 					w[idx + 0] = v.tangent.x;
 					w[idx + 1] = v.tangent.y;
@@ -366,9 +355,8 @@ Array SurfaceTool::commit_to_arrays() {
 				PoolVector<Color>::Write w = array.write();
 
 				int idx = 0;
-
-				for (uint32_t n = 0; n < vertex_array.size(); n++, idx++) {
-					const Vertex &v = vertex_array[n];
+				for (List<Vertex>::Element *E = vertex_array.front(); E; E = E->next(), idx++) {
+					const Vertex &v = E->get();
 					w[idx] = v.color;
 				}
 
@@ -377,15 +365,16 @@ Array SurfaceTool::commit_to_arrays() {
 			} break;
 			case Mesh::ARRAY_BONES: {
 				PoolVector<int> array;
-				array.resize(varr_len * Vertex::MAX_BONES);
+				array.resize(varr_len * 4);
 				PoolVector<int>::Write w = array.write();
 
 				int idx = 0;
-				for (uint32_t n = 0; n < vertex_array.size(); n++, idx += Vertex::MAX_BONES) {
-					const Vertex &v = vertex_array[n];
+				for (List<Vertex>::Element *E = vertex_array.front(); E; E = E->next(), idx += 4) {
+					const Vertex &v = E->get();
 
-					ERR_CONTINUE(v.num_bones != Vertex::MAX_BONES);
-					for (int j = 0; j < Vertex::MAX_BONES; j++) {
+					ERR_CONTINUE(v.bones.size() != 4);
+
+					for (int j = 0; j < 4; j++) {
 						w[idx + j] = v.bones[j];
 					}
 				}
@@ -396,16 +385,15 @@ Array SurfaceTool::commit_to_arrays() {
 			} break;
 			case Mesh::ARRAY_WEIGHTS: {
 				PoolVector<float> array;
-				array.resize(varr_len * Vertex::MAX_BONES);
+				array.resize(varr_len * 4);
 				PoolVector<float>::Write w = array.write();
 
 				int idx = 0;
-				for (uint32_t n = 0; n < vertex_array.size(); n++, idx += Vertex::MAX_BONES) {
-					const Vertex &v = vertex_array[n];
+				for (List<Vertex>::Element *E = vertex_array.front(); E; E = E->next(), idx += 4) {
+					const Vertex &v = E->get();
+					ERR_CONTINUE(v.weights.size() != 4);
 
-					ERR_CONTINUE(v.num_bones != Vertex::MAX_BONES);
-
-					for (int j = 0; j < Vertex::MAX_BONES; j++) {
+					for (int j = 0; j < 4; j++) {
 						w[idx + j] = v.weights[j];
 					}
 				}
@@ -421,8 +409,9 @@ Array SurfaceTool::commit_to_arrays() {
 				array.resize(index_array.size());
 				PoolVector<int>::Write w = array.write();
 
-				for (uint32_t n = 0; n < index_array.size(); n++) {
-					w[n] = index_array[n];
+				int idx = 0;
+				for (List<int>::Element *E = index_array.front(); E; E = E->next(), idx++) {
+					w[idx] = E->get();
 				}
 
 				w.release();
@@ -471,21 +460,15 @@ void SurfaceTool::index() {
 	}
 
 	HashMap<Vertex, int, VertexHasher> indices;
-	LocalVector<Vertex> new_vertices;
+	List<Vertex> new_vertices;
 
-	// probably will use less, but this prevents a bunch of resizing
-	new_vertices.reserve(vertex_array.size());
-
-	for (uint32_t n = 0; n < vertex_array.size(); n++) {
-		const Vertex &v = vertex_array[n];
-
-		int *idxptr = indices.getptr(v);
-
+	for (List<Vertex>::Element *E = vertex_array.front(); E; E = E->next()) {
+		int *idxptr = indices.getptr(E->get());
 		int idx;
 		if (!idxptr) {
 			idx = indices.size();
-			new_vertices.push_back(v);
-			indices[v] = idx;
+			new_vertices.push_back(E->get());
+			indices[E->get()] = idx;
 		} else {
 			idx = *idxptr;
 		}
@@ -503,23 +486,22 @@ void SurfaceTool::deindex() {
 	if (index_array.size() == 0) {
 		return; //nothing to deindex
 	}
-
-	// make a copy of source verts
-	LocalVector<Vertex> varr = vertex_array;
-	vertex_array.resize(index_array.size());
-	Vertex *dest_vert = vertex_array.ptr();
-
-	for (uint32_t n = 0; n < index_array.size(); n++) {
-		int idx = index_array[n];
-		ERR_FAIL_INDEX(idx, (int)varr.size());
-		*dest_vert++ = varr[idx];
+	Vector<Vertex> varr;
+	varr.resize(vertex_array.size());
+	int idx = 0;
+	for (List<Vertex>::Element *E = vertex_array.front(); E; E = E->next()) {
+		varr.write[idx++] = E->get();
 	}
-
+	vertex_array.clear();
+	for (List<int>::Element *E = index_array.front(); E; E = E->next()) {
+		ERR_FAIL_INDEX(E->get(), varr.size());
+		vertex_array.push_back(varr[E->get()]);
+	}
 	format &= ~Mesh::ARRAY_FORMAT_INDEX;
 	index_array.clear();
 }
 
-void SurfaceTool::_create_list(const Ref<Mesh> &p_existing, int p_surface, LocalVector<Vertex> *r_vertex, LocalVector<int> *r_index, uint32_t &lformat) {
+void SurfaceTool::_create_list(const Ref<Mesh> &p_existing, int p_surface, List<Vertex> *r_vertex, List<int> *r_index, int &lformat) {
 	ERR_FAIL_COND_MSG(p_existing.is_null(), "First argument in SurfaceTool::_create_list() must be a valid object of type Mesh");
 	Array arr = p_existing->surface_get_arrays(p_surface);
 	ERR_FAIL_COND(arr.size() != VS::ARRAY_MAX);
@@ -590,11 +572,8 @@ Vector<SurfaceTool::Vertex> SurfaceTool::create_vertex_array_from_triangle_array
 		rw = warr.read();
 	}
 
-	ret.resize(vc);
-	Vertex *ret_dest = ret.ptrw();
-
 	for (int i = 0; i < vc; i++) {
-		Vertex &v = *ret_dest++;
+		Vertex v;
 		if (lformat & VS::ARRAY_FORMAT_VERTEX) {
 			v.vertex = varr[i];
 		}
@@ -616,23 +595,31 @@ Vector<SurfaceTool::Vertex> SurfaceTool::create_vertex_array_from_triangle_array
 			v.uv2 = uv2arr[i];
 		}
 		if (lformat & VS::ARRAY_FORMAT_BONES) {
-			v.num_bones = Vertex::MAX_BONES;
-			for (int b = 0; b < Vertex::MAX_BONES; b++) {
-				v.bones[b] = barr[i * Vertex::MAX_BONES + b];
-			}
+			Vector<int> b;
+			b.resize(4);
+			b.write[0] = barr[i * 4 + 0];
+			b.write[1] = barr[i * 4 + 1];
+			b.write[2] = barr[i * 4 + 2];
+			b.write[3] = barr[i * 4 + 3];
+			v.bones = b;
 		}
 		if (lformat & VS::ARRAY_FORMAT_WEIGHTS) {
-			v.num_bones = Vertex::MAX_BONES;
-			for (int b = 0; b < Vertex::MAX_BONES; b++) {
-				v.weights[b] = warr[i * Vertex::MAX_BONES + b];
-			}
+			Vector<float> w;
+			w.resize(4);
+			w.write[0] = warr[i * 4 + 0];
+			w.write[1] = warr[i * 4 + 1];
+			w.write[2] = warr[i * 4 + 2];
+			w.write[3] = warr[i * 4 + 3];
+			v.weights = w;
 		}
+
+		ret.push_back(v);
 	}
 
 	return ret;
 }
 
-void SurfaceTool::_create_list_from_arrays(Array arr, LocalVector<Vertex> *r_vertex, LocalVector<int> *r_index, uint32_t &lformat) {
+void SurfaceTool::_create_list_from_arrays(Array arr, List<Vertex> *r_vertex, List<int> *r_index, int &lformat) {
 	PoolVector<Vector3> varr = arr[VS::ARRAY_VERTEX];
 	PoolVector<Vector3> narr = arr[VS::ARRAY_NORMAL];
 	PoolVector<float> tarr = arr[VS::ARRAY_TANGENT];
@@ -694,13 +681,8 @@ void SurfaceTool::_create_list_from_arrays(Array arr, LocalVector<Vertex> *r_ver
 		rw = warr.read();
 	}
 
-	DEV_ASSERT(vc);
-	uint32_t start = r_vertex->size();
-	r_vertex->resize(start + vc);
-	Vertex *vert_dest = &r_vertex->operator[](start);
-
 	for (int i = 0; i < vc; i++) {
-		Vertex &v = *vert_dest++;
+		Vertex v;
 		if (lformat & VS::ARRAY_FORMAT_VERTEX) {
 			v.vertex = varr[i];
 		}
@@ -722,17 +704,25 @@ void SurfaceTool::_create_list_from_arrays(Array arr, LocalVector<Vertex> *r_ver
 			v.uv2 = uv2arr[i];
 		}
 		if (lformat & VS::ARRAY_FORMAT_BONES) {
-			v.num_bones = Vertex::MAX_BONES;
-			for (int b = 0; b < Vertex::MAX_BONES; b++) {
-				v.bones[b] = barr[i * Vertex::MAX_BONES + b];
-			}
+			Vector<int> b;
+			b.resize(4);
+			b.write[0] = barr[i * 4 + 0];
+			b.write[1] = barr[i * 4 + 1];
+			b.write[2] = barr[i * 4 + 2];
+			b.write[3] = barr[i * 4 + 3];
+			v.bones = b;
 		}
 		if (lformat & VS::ARRAY_FORMAT_WEIGHTS) {
-			v.num_bones = Vertex::MAX_BONES;
-			for (int b = 0; b < Vertex::MAX_BONES; b++) {
-				v.weights[b] = warr[i * Vertex::MAX_BONES + b];
-			}
+			Vector<float> w;
+			w.resize(4);
+			w.write[0] = warr[i * 4 + 0];
+			w.write[1] = warr[i * 4 + 1];
+			w.write[2] = warr[i * 4 + 2];
+			w.write[3] = warr[i * 4 + 3];
+			v.weights = w;
 		}
+
+		r_vertex->push_back(v);
 	}
 
 	//indices
@@ -742,14 +732,8 @@ void SurfaceTool::_create_list_from_arrays(Array arr, LocalVector<Vertex> *r_ver
 	if (is) {
 		lformat |= VS::ARRAY_FORMAT_INDEX;
 		PoolVector<int>::Read iarr = idx.read();
-
-		uint32_t ind_start = r_index->size();
-		r_index->resize(ind_start + is);
-		int *ind_dest = &r_index->operator[](ind_start);
-
 		for (int i = 0; i < is; i++) {
-			*ind_dest = iarr[i];
-			ind_dest++;
+			r_index->push_back(iarr[i]);
 		}
 	}
 }
@@ -789,62 +773,6 @@ void SurfaceTool::create_from_blend_shape(const Ref<Mesh> &p_existing, int p_sur
 	_create_list_from_arrays(arr[shape_idx], &vertex_array, &index_array, format);
 }
 
-// returns number of indices found within the subset
-int SurfaceTool::create_from_subset(const SurfaceTool &p_source, const LocalVector<uint32_t> &p_ids, uint32_t p_subset_id) {
-	clear();
-
-	bool was_indexed = p_source.index_array.size() != 0;
-
-	// expecting deindexed input for now as easier to deal with
-	ERR_FAIL_COND_V(was_indexed, 0);
-
-	// only deals with triangles
-	ERR_FAIL_COND_V(p_source.primitive != Mesh::PRIMITIVE_TRIANGLES, 0);
-	primitive = p_source.primitive;
-
-	uint32_t num_source_tris = p_source.vertex_array.size() / 3;
-	DEV_ASSERT((p_source.vertex_array.size() % 3) == 0);
-
-	ERR_FAIL_COND_V(num_source_tris != p_ids.size(), 0);
-
-	const Vertex *v[3];
-	const Vertex *input = p_source.vertex_array.ptr();
-
-	HashMap<Vertex, int, VertexHasher> indices;
-
-	for (uint32_t t = 0; t < num_source_tris; t++) {
-		v[0] = input++;
-		v[1] = input++;
-		v[2] = input++;
-
-		if (p_ids[t] == p_subset_id) {
-			// we can use this triangle
-			for (int i = 0; i < 3; i++) {
-				const Vertex &vert = *v[i];
-
-				int *idxptr = indices.getptr(vert);
-
-				int idx;
-				if (!idxptr) {
-					idx = indices.size();
-					vertex_array.push_back(vert);
-					indices[vert] = idx;
-				} else {
-					idx = *idxptr;
-				}
-
-				index_array.push_back(idx);
-			} // for i
-		} // bound intersects
-	}
-
-	// steal the format from the source surface tool
-	format = p_source.format;
-	format |= Mesh::ARRAY_FORMAT_INDEX;
-
-	return get_num_draw_vertices();
-}
-
 void SurfaceTool::append_from(const Ref<Mesh> &p_existing, int p_surface, const Transform &p_xform) {
 	ERR_FAIL_COND_MSG(p_existing.is_null(), "First argument in SurfaceTool::append_from() must be a valid object of type Mesh");
 	if (vertex_array.size() == 0) {
@@ -852,41 +780,31 @@ void SurfaceTool::append_from(const Ref<Mesh> &p_existing, int p_surface, const 
 		format = 0;
 	}
 
-	uint32_t nformat;
-	LocalVector<Vertex> nvertices;
-	LocalVector<int> nindices;
+	int nformat;
+	List<Vertex> nvertices;
+	List<int> nindices;
 	_create_list(p_existing, p_surface, &nvertices, &nindices, nformat);
 	format |= nformat;
 	int vfrom = vertex_array.size();
 
-	if (nvertices.size()) {
-		vertex_array.resize(vfrom + nvertices.size());
-		Vertex *dest_vert = &vertex_array[vfrom];
-
-		for (uint32_t n = 0; n < nvertices.size(); n++) {
-			Vertex &v = *dest_vert++;
-			v = nvertices[n];
-			v.vertex = p_xform.xform(v.vertex);
-			if (nformat & VS::ARRAY_FORMAT_NORMAL) {
-				v.normal = p_xform.basis.xform(v.normal);
-			}
-			if (nformat & VS::ARRAY_FORMAT_TANGENT) {
-				v.tangent = p_xform.basis.xform(v.tangent);
-				v.binormal = p_xform.basis.xform(v.binormal);
-			}
+	for (List<Vertex>::Element *E = nvertices.front(); E; E = E->next()) {
+		Vertex v = E->get();
+		v.vertex = p_xform.xform(v.vertex);
+		if (nformat & VS::ARRAY_FORMAT_NORMAL) {
+			v.normal = p_xform.basis.xform(v.normal);
 		}
-	} // if there were new vertices to add
-
-	if (nindices.size()) {
-		int ind_start = index_array.size();
-		index_array.resize(ind_start + nindices.size());
-		int *dest_ind = &index_array[ind_start];
-
-		for (uint32_t n = 0; n < nindices.size(); n++) {
-			int dst_index = nindices[n] + vfrom;
-			*dest_ind++ = dst_index;
+		if (nformat & VS::ARRAY_FORMAT_TANGENT) {
+			v.tangent = p_xform.basis.xform(v.tangent);
+			v.binormal = p_xform.basis.xform(v.binormal);
 		}
-	} // if there were new indices to add
+
+		vertex_array.push_back(v);
+	}
+
+	for (List<int>::Element *E = nindices.front(); E; E = E->next()) {
+		int dst_index = E->get() + vfrom;
+		index_array.push_back(dst_index);
+	}
 	if (index_array.size() % 3) {
 		WARN_PRINT("SurfaceTool: Index array not a multiple of 3.");
 	}
@@ -895,8 +813,8 @@ void SurfaceTool::append_from(const Ref<Mesh> &p_existing, int p_surface, const 
 //mikktspace callbacks
 namespace {
 struct TangentGenerationContextUserData {
-	Vector<SurfaceTool::Vertex *> vertices;
-	Vector<int> indices;
+	Vector<List<SurfaceTool::Vertex>::Element *> vertices;
+	Vector<List<int>::Element *> indices;
 };
 } // namespace
 
@@ -916,12 +834,12 @@ void SurfaceTool::mikktGetPosition(const SMikkTSpaceContext *pContext, float fvP
 	TangentGenerationContextUserData &triangle_data = *reinterpret_cast<TangentGenerationContextUserData *>(pContext->m_pUserData);
 	Vector3 v;
 	if (triangle_data.indices.size() > 0) {
-		int index = triangle_data.indices[iFace * 3 + iVert];
+		int index = triangle_data.indices[iFace * 3 + iVert]->get();
 		if (index < triangle_data.vertices.size()) {
-			v = triangle_data.vertices[index]->vertex;
+			v = triangle_data.vertices[index]->get().vertex;
 		}
 	} else {
-		v = triangle_data.vertices[iFace * 3 + iVert]->vertex;
+		v = triangle_data.vertices[iFace * 3 + iVert]->get().vertex;
 	}
 
 	fvPosOut[0] = v.x;
@@ -933,12 +851,12 @@ void SurfaceTool::mikktGetNormal(const SMikkTSpaceContext *pContext, float fvNor
 	TangentGenerationContextUserData &triangle_data = *reinterpret_cast<TangentGenerationContextUserData *>(pContext->m_pUserData);
 	Vector3 v;
 	if (triangle_data.indices.size() > 0) {
-		int index = triangle_data.indices[iFace * 3 + iVert];
+		int index = triangle_data.indices[iFace * 3 + iVert]->get();
 		if (index < triangle_data.vertices.size()) {
-			v = triangle_data.vertices[index]->normal;
+			v = triangle_data.vertices[index]->get().normal;
 		}
 	} else {
-		v = triangle_data.vertices[iFace * 3 + iVert]->normal;
+		v = triangle_data.vertices[iFace * 3 + iVert]->get().normal;
 	}
 
 	fvNormOut[0] = v.x;
@@ -949,12 +867,12 @@ void SurfaceTool::mikktGetTexCoord(const SMikkTSpaceContext *pContext, float fvT
 	TangentGenerationContextUserData &triangle_data = *reinterpret_cast<TangentGenerationContextUserData *>(pContext->m_pUserData);
 	Vector2 v;
 	if (triangle_data.indices.size() > 0) {
-		int index = triangle_data.indices[iFace * 3 + iVert];
+		int index = triangle_data.indices[iFace * 3 + iVert]->get();
 		if (index < triangle_data.vertices.size()) {
-			v = triangle_data.vertices[index]->uv;
+			v = triangle_data.vertices[index]->get().uv;
 		}
 	} else {
-		v = triangle_data.vertices[iFace * 3 + iVert]->uv;
+		v = triangle_data.vertices[iFace * 3 + iVert]->get().uv;
 	}
 
 	fvTexcOut[0] = v.x;
@@ -966,12 +884,12 @@ void SurfaceTool::mikktSetTSpaceDefault(const SMikkTSpaceContext *pContext, cons
 	TangentGenerationContextUserData &triangle_data = *reinterpret_cast<TangentGenerationContextUserData *>(pContext->m_pUserData);
 	Vertex *vtx = nullptr;
 	if (triangle_data.indices.size() > 0) {
-		int index = triangle_data.indices[iFace * 3 + iVert];
+		int index = triangle_data.indices[iFace * 3 + iVert]->get();
 		if (index < triangle_data.vertices.size()) {
-			vtx = triangle_data.vertices[index];
+			vtx = &triangle_data.vertices[index]->get();
 		}
 	} else {
-		vtx = triangle_data.vertices[iFace * 3 + iVert];
+		vtx = &triangle_data.vertices[iFace * 3 + iVert]->get();
 	}
 
 	if (vtx != nullptr) {
@@ -999,15 +917,15 @@ void SurfaceTool::generate_tangents() {
 	TangentGenerationContextUserData triangle_data;
 	triangle_data.vertices.resize(vertex_array.size());
 	int idx = 0;
-	for (uint32_t n = 0; n < vertex_array.size(); n++) {
-		Vertex &v = vertex_array[n];
-		triangle_data.vertices.write[idx++] = &v;
-		v.binormal = Vector3();
-		v.tangent = Vector3();
+	for (List<Vertex>::Element *E = vertex_array.front(); E; E = E->next()) {
+		triangle_data.vertices.write[idx++] = E;
+		E->get().binormal = Vector3();
+		E->get().tangent = Vector3();
 	}
 	triangle_data.indices.resize(index_array.size());
-	for (uint32_t n = 0; n < index_array.size(); n++) {
-		triangle_data.indices.write[n] = index_array[n];
+	idx = 0;
+	for (List<int>::Element *E = index_array.front(); E; E = E->next()) {
+		triangle_data.indices.write[idx++] = E;
 	}
 	msc.m_pUserData = &triangle_data;
 
@@ -1028,73 +946,70 @@ void SurfaceTool::generate_normals(bool p_flip) {
 
 	int count = 0;
 	bool smooth = false;
-	int smooth_group_start = 0;
 	if (smooth_groups.has(0)) {
 		smooth = smooth_groups[0];
 	}
 
-	for (uint32_t t = 0; t < vertex_array.size(); t += 3) {
-		Vertex *v[3];
-		v[0] = &vertex_array[t];
-		v[1] = &vertex_array[t + 1];
-		v[2] = &vertex_array[t + 2];
+	List<Vertex>::Element *B = vertex_array.front();
+	for (List<Vertex>::Element *E = B; E;) {
+		List<Vertex>::Element *v[3];
+		v[0] = E;
+		v[1] = v[0]->next();
+		ERR_FAIL_COND(!v[1]);
+		v[2] = v[1]->next();
+		ERR_FAIL_COND(!v[2]);
+		E = v[2]->next();
 
 		Vector3 normal;
 		if (!p_flip) {
-			normal = Plane(v[0]->vertex, v[1]->vertex, v[2]->vertex).normal;
+			normal = Plane(v[0]->get().vertex, v[1]->get().vertex, v[2]->get().vertex).normal;
 		} else {
-			normal = Plane(v[2]->vertex, v[1]->vertex, v[0]->vertex).normal;
+			normal = Plane(v[2]->get().vertex, v[1]->get().vertex, v[0]->get().vertex).normal;
 		}
 
 		if (smooth) {
 			for (int i = 0; i < 3; i++) {
-				Vector3 *lv = vertex_hash.getptr(*v[i]);
+				Vector3 *lv = vertex_hash.getptr(v[i]->get());
 				if (!lv) {
-					vertex_hash.set(*v[i], normal);
+					vertex_hash.set(v[i]->get(), normal);
 				} else {
 					(*lv) += normal;
 				}
 			}
 		} else {
 			for (int i = 0; i < 3; i++) {
-				v[i]->normal = normal;
+				v[i]->get().normal = normal;
 			}
 		}
 		count += 3;
 
-		// terminating smooth group, bake the smoothing group
-		if (smooth_groups.has(count)) {
-			_apply_smoothing_group(vertex_hash, smooth_group_start, count, smooth);
-			smooth_group_start = count;
+		if (smooth_groups.has(count) || !E) {
+			if (vertex_hash.size()) {
+				while (B != E) {
+					Vector3 *lv = vertex_hash.getptr(B->get());
+					if (lv) {
+						B->get().normal = lv->normalized();
+					}
+
+					B = B->next();
+				}
+
+			} else {
+				B = E;
+			}
+
+			vertex_hash.clear();
+			if (E) {
+				smooth = smooth_groups[count];
+			}
 		}
 	}
-
-	// always terminate the last smoothing group
-	_apply_smoothing_group(vertex_hash, smooth_group_start, vertex_array.size(), smooth);
 
 	format |= Mesh::ARRAY_FORMAT_NORMAL;
 
 	if (was_indexed) {
 		index();
 		smooth_groups.clear();
-	}
-}
-
-void SurfaceTool::_apply_smoothing_group(HashMap<Vertex, Vector3, VertexHasher> &r_vertex_hash, uint32_t p_from, uint32_t p_to, bool &r_smooth) {
-	if (r_vertex_hash.size()) {
-		for (uint32_t n = p_from; n < p_to; n++) {
-			Vertex &v = vertex_array[n];
-
-			Vector3 *lv = r_vertex_hash.getptr(v);
-			if (lv) {
-				v.normal = lv->normalized();
-			}
-		}
-	}
-
-	r_vertex_hash.clear();
-	if (p_to < vertex_array.size()) {
-		r_smooth = smooth_groups[p_to];
 	}
 }
 

@@ -157,7 +157,6 @@ public:
 		TK_RENDER_MODE,
 		TK_HINT_WHITE_TEXTURE,
 		TK_HINT_BLACK_TEXTURE,
-		TK_HINT_TRANSPARENT_TEXTURE,
 		TK_HINT_NORMAL_TEXTURE,
 		TK_HINT_ANISO_TEXTURE,
 		TK_HINT_ALBEDO_TEXTURE,
@@ -602,7 +601,7 @@ public:
 		struct Function {
 			StringName name;
 			FunctionNode *function;
-			Vector<StringName> uses_function;
+			Set<StringName> uses_function;
 			bool callable;
 		};
 
@@ -645,7 +644,6 @@ public:
 				HINT_NORMAL,
 				HINT_BLACK,
 				HINT_WHITE,
-				HINT_TRANSPARENT,
 				HINT_ANISO,
 				HINT_MAX
 			};
