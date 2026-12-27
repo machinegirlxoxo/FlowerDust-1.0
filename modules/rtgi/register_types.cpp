@@ -3,12 +3,19 @@
 #include "core/class_db.h"
 #include "rtgi_manager.h"
 
+#ifdef TOOLS_ENABLED
+#include "rtgi_editor_plugin.h"
+#endif
+
 static RTGIManager *rtgi_manager = nullptr;
 
 void register_rtgi_types() {
 	ClassDB::register_virtual_class<RTGIManager>();
 	rtgi_manager = memnew(RTGIManager);
 	rtgi_manager->start();
+#ifdef TOOLS_ENABLED
+	EditorPlugins::add_by_type<RTGIEditorPlugin>();
+#endif
 }
 
 void unregister_rtgi_types() {
