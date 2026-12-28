@@ -1605,6 +1605,7 @@ uniform bool rtgi_screen_traces;
 uniform highp sampler2D rtgi_screen; // texunit:-16
 uniform highp mat4 rtgi_screen_matrix;
 uniform highp vec2 rtgi_screen_size;
+uniform int rtgi_probe_px;
 uniform bool rtgi_gather;
 
 // Blends the sixteen nearest screen probes that lie on the same surface.
@@ -1614,18 +1615,18 @@ vec4 rtgi_screen_probes(highp vec3 pos, vec3 normal) {
 		return vec4(0.0);
 	}
 	ivec2 size = ivec2(rtgi_screen_size);
-	highp vec2 at = (clip.xy / clip.w * 0.5 + 0.5) * rtgi_screen_size / 4.0 - 0.5;
+	highp vec2 at = (clip.xy / clip.w * 0.5 + 0.5) * rtgi_screen_size / float(rtgi_probe_px) - 0.5;
 	vec2 f = fract(at);
 	vec4 sum = vec4(0.0);
 	float total = 0.0;
 	for (int i = 0; i < 16; i++) {
 		ivec2 o = ivec2(i % 4, i / 4) - 1;
-		ivec2 probe = clamp(ivec2(floor(at)) + o, ivec2(0), (size + 3) / 4 - 1);
-		highp float depth = texelFetch(rtgi_screen, min(probe * 4 + 2, size - 1), 0).a;
+		ivec2 probe = clamp(ivec2(floor(at)) + o, ivec2(0), (size + rtgi_probe_px - 1) / rtgi_probe_px - 1);
+		highp float depth = texelFetch(rtgi_screen, min(probe * rtgi_probe_px + rtgi_probe_px / 2, size - 1), 0).a;
 		vec2 b = max(vec2(0.0), 2.0 - abs(vec2(o) - f));
 		float w = b.x * b.y * exp(-abs(depth - clip.w) / (0.02 * clip.w));
 		ivec2 at_probe = probe + ivec2(0, size.y);
-		int rows = (size.y + 3) / 4;
+		int rows = (size.y + rtgi_probe_px - 1) / rtgi_probe_px;
 		vec4 light = texelFetch(rtgi_screen, at_probe, 0);
 		light.rgb += texelFetch(rtgi_screen, at_probe + ivec2(0, rows), 0).rgb * normal.x;
 		light.rgb += texelFetch(rtgi_screen, at_probe + ivec2(0, rows * 2), 0).rgb * normal.y;

@@ -1320,6 +1320,7 @@ public:
 		// RTGI temporal history: color in rgb, view depth in alpha.
 		GLuint rtgi_tex[2] = { 0, 0 };
 		GLuint rtgi_count_tex[2] = { 0, 0 };
+		int rtgi_probe_px = 4; // Spacing the textures were made for.
 		GLuint rtgi_fbo[2] = { 0, 0 };
 		// Unfiltered screen probes; the filtered ones live above the image.
 		GLuint rtgi_raw_tex[2] = { 0, 0 };

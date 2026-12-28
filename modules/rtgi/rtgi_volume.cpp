@@ -905,7 +905,11 @@ void RTGIVolume::_send_environment() {
 }
 
 void RTGIVolume::prepare() {
-	int rays = CLAMP(env->get_rtgi_rays_per_probe(), 16, 256);
+	// A project wide ceiling, so that weaker cards can run heavier scenes.
+	const int preset = CLAMP(int(GLOBAL_GET("rendering/quality/rtgi/preset")), 0, 3);
+	const int preset_rays[4] = { 0, 48, 96, 256 };
+	int max_probe_rays = preset ? preset_rays[preset] : int(GLOBAL_GET("rendering/quality/rtgi/max_rays_per_probe"));
+	int rays = CLAMP(MIN(env->get_rtgi_rays_per_probe(), max_probe_rays), 16, 256);
 	float spacing = CLAMP(env->get_rtgi_probe_spacing(), 0.25f, 16.0f);
 	float distance = MAX(env->get_rtgi_max_distance(), 1.0f);
 	// Enough cascades to reach the maximum distance ahead of the camera.

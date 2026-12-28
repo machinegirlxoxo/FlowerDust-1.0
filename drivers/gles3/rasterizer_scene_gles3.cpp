@@ -2257,6 +2257,7 @@ void RasterizerSceneGLES3::_render_list(RenderList::Element **p_elements, int p_
 					glBindTexture(GL_TEXTURE_2D, rt->rtgi_tex[rt->rtgi_index]);
 					state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_SCREEN_MATRIX, rt->rtgi_prev_view_proj);
 					state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_SCREEN_SIZE, Vector2(rt->width, rt->height));
+					state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_PROBE_PX, rt->rtgi_probe_px);
 				}
 				if (light_count > 0) {
 					glUniform3fv(state.scene_shader.get_uniform(SceneShaderGLES3::RTGI_LIGHTS), light_count * 5, &p[8].x);
@@ -3659,6 +3660,7 @@ uniform highp sampler2D history;
 uniform highp sampler2D history_count; // Frames accumulated in each pixel.
 uniform int smart_history;
 uniform highp float max_history;
+uniform int probe_px; // Pixels between screen probes, each way.
 uniform highp mat4 inv_view_proj;
 uniform highp mat4 view_proj;
 uniform highp mat4 prev_view_proj;
@@ -3696,7 +3698,7 @@ highp vec4 unproject(vec2 uv) {
 bool probe_surface(ivec2 probe, out highp vec4 here, out vec3 n) {
 	ivec2 size = textureSize(current_color, 0);
 	vec2 texel = 1.0 / vec2(size);
-	vec2 uv = (vec2(min(probe * 4 + 2, size - 1)) + 0.5) * texel;
+	vec2 uv = (vec2(min(probe * probe_px + probe_px / 2, size - 1)) + 0.5) * texel;
 	here = unproject(uv);
 	n = vec3(0.0);
 	if (here.w < 0.0) {
@@ -3764,7 +3766,7 @@ bool history_probe(highp vec3 pos, out ivec2 old_probe) {
 	if (abs(texelFetch(history, old_px, 0).a - prev.w) > 0.05 * prev.w) {
 		return false;
 	}
-	old_probe = old_px / 4;
+	old_probe = old_px / probe_px;
 	return true;
 }
 
@@ -3779,7 +3781,7 @@ bool blend_probe_history(highp vec3 pos, out highp vec4 old[4]) {
 	if (history_valid == 0 || prev.w <= 0.0 || any(greaterThanEqual(abs(prev.xy), vec2(prev.w)))) {
 		return false;
 	}
-	vec2 at = (prev.xy / prev.w * 0.5 + 0.5) * vec2(size) / 4.0 - 0.5;
+	vec2 at = (prev.xy / prev.w * 0.5 + 0.5) * vec2(size) / float(probe_px) - 0.5;
 	ivec2 base = ivec2(floor(at));
 	vec2 f = at - vec2(base);
 	ivec2 last = textureSize(raw_history, 0).xy - 1;
@@ -3787,7 +3789,7 @@ bool blend_probe_history(highp vec3 pos, out highp vec4 old[4]) {
 	for (int i = 0; i < 4; i++) {
 		ivec2 o = ivec2(i & 1, i >> 1);
 		ivec2 q = clamp(base + o, ivec2(0), last);
-		if (abs(texelFetch(history, min(q * 4 + 2, size - 1), 0).a - prev.w) > 0.05 * prev.w) {
+		if (abs(texelFetch(history, min(q * probe_px + probe_px / 2, size - 1), 0).a - prev.w) > 0.05 * prev.w) {
 			continue;
 		}
 		float w = max((o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y), 0.001);
@@ -3838,7 +3840,7 @@ void finish_probe(vec3 n, highp vec3 pos, float rays) {
 	frag_z = mix(frag_z, texelFetch(raw_history, ivec3(old_probe, 3), 0), 0.9);
 }
 
-// One screen probe per 4x4 pixels, stored in the rows above the image. RGB is
+// One screen probe per probe_px square of pixels, stored in the rows above the image. RGB is
 // the light from rays that hit something on screen, A the fraction that hit.
 void gather() {
 	ivec2 size = textureSize(current_color, 0);
@@ -4041,7 +4043,7 @@ void update_guide() {
 // back into itself, so the blur does not grow over frames.
 void filter_probes() {
 	ivec2 size = textureSize(current_color, 0);
-	ivec2 count = (size + 3) / 4;
+	ivec2 count = (size + probe_px - 1) / probe_px;
 	ivec2 probe = ivec2(gl_FragCoord.xy) - ivec2(0, size.y + coefficient * count.y);
 	frag = texelFetch(raw_history, ivec3(probe, coefficient), 0);
 	highp vec4 here;
@@ -4249,7 +4251,12 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 	if (!linked) {
 		return;
 	}
-	if (rt->rtgi_width != rt->width || rt->rtgi_height != rt->height) {
+	const int preset = CLAMP(int(GLOBAL_GET("rendering/quality/rtgi/preset")), 0, 3);
+	const int preset_spacing[4] = { 0, 8, 6, 4 };
+	const int probe_px = preset ? preset_spacing[preset] : CLAMP(int(GLOBAL_GET("rendering/quality/rtgi/screen_probe_spacing")), 4, 16);
+	const int probes_w = (rt->width + probe_px - 1) / probe_px;
+	const int probes_h = (rt->height + probe_px - 1) / probe_px;
+	if (rt->rtgi_width != rt->width || rt->rtgi_height != rt->height || rt->rtgi_probe_px != probe_px) {
 		if (!rt->rtgi_tex[0]) {
 			glGenTextures(2, rt->rtgi_tex);
 			glGenFramebuffers(2, rt->rtgi_fbo);
@@ -4258,7 +4265,7 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 		glActiveTexture(GL_TEXTURE0);
 		for (int i = 0; i < 2; i++) {
 			glBindTexture(GL_TEXTURE_2D, rt->rtgi_tex[i]);
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, rt->width, rt->height + (rt->height + 3) / 4 * 4, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, rt->width, rt->height + probes_h * 4, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -4267,7 +4274,7 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rt->rtgi_tex[i], 0);
 			// Same size as the color, so the probe rows are not clipped.
 			glBindTexture(GL_TEXTURE_2D, rt->rtgi_count_tex[i]);
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, rt->width, rt->height + (rt->height + 3) / 4 * 4, 0, GL_RED, GL_HALF_FLOAT, nullptr);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, rt->width, rt->height + probes_h * 4, 0, GL_RED, GL_HALF_FLOAT, nullptr);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, rt->rtgi_count_tex[i], 0);
@@ -4278,7 +4285,7 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 		}
 		for (int i = 0; i < 2; i++) {
 			glBindTexture(GL_TEXTURE_2D_ARRAY, rt->rtgi_raw_tex[i]);
-			glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA16F, (rt->width + 3) / 4, (rt->height + 3) / 4, 4, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+			glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA16F, probes_w, probes_h, 4, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
 			glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 			glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 			glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_raw_fbo[i]);
@@ -4292,6 +4299,7 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 		storage->_rtgi_free_importance_buffers(rt);
 		rt->rtgi_width = rt->width;
 		rt->rtgi_height = rt->height;
+		rt->rtgi_probe_px = probe_px;
 		rt->rtgi_last_frame = 0;
 	}
 
@@ -4310,6 +4318,7 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 	glUniform1i(glGetUniformLocation(p, "guide_history"), 8);
 	glUniform1i(glGetUniformLocation(p, "history_valid"), valid);
 	glUniform1i(glGetUniformLocation(p, "copy_only"), 0);
+	glUniform1i(glGetUniformLocation(p, "probe_px"), probe_px);
 	const CameraMatrix inv = rtgi_view_proj.inverse();
 	glUniformMatrix4fv(glGetUniformLocation(p, "inv_view_proj"), 1, GL_FALSE, (const GLfloat *)inv.matrix);
 	glUniformMatrix4fv(glGetUniformLocation(p, "view_proj"), 1, GL_FALSE, (const GLfloat *)rtgi_view_proj.matrix);
@@ -4383,9 +4392,7 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 	glUniform1i(glGetUniformLocation(p, "directional"), bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_directional")));
 	glActiveTexture(GL_TEXTURE5);
 	glBindTexture(GL_TEXTURE_2D_ARRAY, rt->rtgi_raw_tex[rt->rtgi_index]);
-	const int probes_w = (rt->width + 3) / 4;
-	const int probes_h = (rt->height + 3) / 4;
-	const bool importance = bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_gather")) && bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_importance_sampling"));
+	const bool importance = bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_gather")) && (preset ? preset > 1 : bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_importance_sampling")));
 	if (importance) {
 		if (!rt->rtgi_ray_fbo) {
 			_rtgi_create_importance_buffers(rt, probes_w, probes_h);
@@ -4428,7 +4435,7 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 	glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_fbo[cur]);
 	for (int c = 0; c < 4; c++) {
 		glUniform1i(glGetUniformLocation(p, "coefficient"), c);
-		glViewport(0, rt->height + c * ((rt->height + 3) / 4), (rt->width + 3) / 4, (rt->height + 3) / 4);
+		glViewport(0, rt->height + c * probes_h, probes_w, probes_h);
 		glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 	}
 	glViewport(0, 0, rt->width, rt->height);
@@ -5898,6 +5905,10 @@ void RasterizerSceneGLES3::initialize() {
 	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_directional", true);
 	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_importance_sampling", true);
 	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_world_rays", true);
+	GLOBAL_DEF("rendering/quality/rtgi/preset", 0);
+	ProjectSettings::get_singleton()->set_custom_property_info("rendering/quality/rtgi/preset", PropertyInfo(Variant::INT, "rendering/quality/rtgi/preset", PROPERTY_HINT_ENUM, "Custom,Low,Medium,High"));
+	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_spacing", 4);
+	ProjectSettings::get_singleton()->set_custom_property_info("rendering/quality/rtgi/screen_probe_spacing", PropertyInfo(Variant::INT, "rendering/quality/rtgi/screen_probe_spacing", PROPERTY_HINT_RANGE, "4,16,1"));
 	render_pass = 0;
 
 	state.scene_shader.init();
