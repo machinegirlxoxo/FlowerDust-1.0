@@ -9,9 +9,9 @@ with original code. Hardware ray tracing is out of scope (not available here).
 | 11 | PC quality presets: screen probe spacing and ray count | Done, software renderer only |
 | 12 | Open worlds, part 1: skip tiny distant objects, faster rebuilds | Done, software renderer only |
 | 12b | Open worlds, part 2: spread rebuilds over frames, low detail far away | |
-| 13 | Extra screen probes on thin objects and edges | Next |
-| 14 | Short range ambient occlusion | |
-| 15 | Reflection denoiser | |
+| 13 | Extra screen probes on thin objects and edges | Skipped: little to gain (see below) |
+| 14 | Short range ambient occlusion | Done: Godot's SSAO already works |
+| 15 | Reflection denoiser | Next |
 | 16 | Radiance cache for distant light | |
 | 17 | Lighting for translucent surfaces, particles and fog | |
 | 18 | Fuller surface cache | |
@@ -66,3 +66,13 @@ Test scene: 8000 cubes of 0.3, 1 and 2 units over 240 x 240 units, max distance
 | Skip, new cache layout | about 1600 | about 31 ms |
 
 The demo room image is unchanged. Rebuilds still happen in one frame.
+
+## Milestones 13 and 14
+
+13: In the demo room, about 0.02% of pixels had no screen probe on their own
+surface, and about 0.3% with 17 thin poles added. Those pixels already use the
+world probes, so a second set of screen probes is not worth its memory and
+complexity for now.
+
+14: No new code. Turn on `ssao_enabled` in the Environment. A radius of 0.5 and
+intensity of 1 is a reasonable start.
