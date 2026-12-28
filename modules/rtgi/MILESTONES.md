@@ -7,8 +7,9 @@ with original code. Hardware ray tracing is out of scope (not available here).
 |---|---|---|
 | 10 | History: per-pixel frame count, four-sample reprojection, clamp only on real change | Done, software renderer only |
 | 11 | PC quality presets: screen probe spacing and ray count | Done, software renderer only |
-| 12 | Open worlds: update geometry gradually, skip tiny distant objects, low detail far away | Next |
-| 13 | Extra screen probes on thin objects and edges | |
+| 12 | Open worlds, part 1: skip tiny distant objects, faster rebuilds | Done, software renderer only |
+| 12b | Open worlds, part 2: spread rebuilds over frames, low detail far away | |
+| 13 | Extra screen probes on thin objects and edges | Next |
 | 14 | Short range ambient occlusion | |
 | 15 | Reflection denoiser | |
 | 16 | Radiance cache for distant light | |
@@ -47,3 +48,21 @@ single settings (`screen_probe_spacing`, `max_rays_per_probe`,
 
 Demo room, 640x480, llvmpipe, one run each; differences are in 8-bit color
 levels. Real graphics cards will behave differently.
+
+## Milestone 12 results
+
+`rendering/quality/rtgi/min_object_size` (default 0.02): an object is not traced
+if its longest side is smaller than this times its distance. Glowing objects and
+GridMap cells are always kept. 0 traces everything.
+
+Test scene: 8000 cubes of 0.3, 1 and 2 units over 240 x 240 units, max distance
+60. Unoptimized Linux build; an optimized build should take less time.
+
+| | Traced objects | Geometry rebuild |
+|---|---|---|
+| Before (no skip, old cache layout) | about 3550 | not measured |
+| No skip, new cache layout | about 3550 | about 50 ms |
+| Skip, old cache layout | about 1600 | about 52 ms |
+| Skip, new cache layout | about 1600 | about 31 ms |
+
+The demo room image is unchanged. Rebuilds still happen in one frame.

@@ -13,6 +13,7 @@ static RTGIManager *rtgi_manager = nullptr;
 void register_rtgi_types() {
 	ClassDB::register_virtual_class<RTGIManager>();
 	GLOBAL_DEF("rendering/quality/rtgi/max_rays_per_probe", 256);
+	GLOBAL_DEF("rendering/quality/rtgi/min_object_size", 0.02);
 	rtgi_manager = memnew(RTGIManager);
 	rtgi_manager->start();
 #ifdef TOOLS_ENABLED

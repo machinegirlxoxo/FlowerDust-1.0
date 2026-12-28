@@ -410,6 +410,8 @@ void RTGIVolume::_layout_cache(int p_table_start, Vector<float> &r_data) {
 	// Table entries, limited like the cache itself.
 	int entries = 0;
 	Vector<float> edges;
+	edges.resize(MAX_CACHE_TEXELS);
+	float *edge = edges.ptrw();
 	for (int i = 0; i < instances.size(); i++) {
 		Instance &in = instances.write[i];
 		const BLAS &blas = blas_cache[in.blas];
@@ -425,9 +427,11 @@ void RTGIVolume::_layout_cache(int p_table_start, Vector<float> &r_data) {
 			const float *d = t + j * TRI_TEXELS * 4;
 			Vector3 e1 = in.transform.basis.xform(Vector3(d[4], d[5], d[6]));
 			Vector3 e2 = in.transform.basis.xform(Vector3(d[8], d[9], d[10]));
-			edges.push_back(MAX(MAX(e1.length(), e2.length()), e1.distance_to(e2)));
+			edge[entries - count + j] = MAX(MAX(e1.length(), e2.length()), e1.distance_to(e2));
 		}
 	}
+
+	edges.resize(entries);
 
 	// Coarsen until everything fits.
 	float size = spacing0 / 8.0;
@@ -442,10 +446,28 @@ void RTGIVolume::_layout_cache(int p_table_start, Vector<float> &r_data) {
 		}
 	}
 
-	Vector<float> owners;
-	cache_texels = 0;
+	// Count first, so the data can be written into one allocation. Growing it a
+	// value at a time was most of the cost of moving through a large scene.
 	cache_owner_start = p_table_start + entries;
+	Vector<int> sides;
+	sides.resize(edges.size());
+	int *side = sides.ptrw();
+	cache_texels = 0;
+	for (int i = 0; i < edges.size(); i++) {
+		int res = CLAMP(int(Math::ceil(edges[i] / size)), 1, 64);
+		if (cache_texels + res * res > MAX_CACHE_TEXELS) {
+			res = 0; // Lit at the hit instead.
+		}
+		side[i] = res;
+		cache_texels += res * res;
+	}
+
+	int table_at = r_data.size();
+	r_data.resize(table_at + (edges.size() + cache_texels) * 4);
+	float *table = r_data.ptrw() + table_at;
+	float *owner = table + edges.size() * 4;
 	int e = 0;
+	int texel = 0;
 	for (int i = 0; i < instances.size(); i++) {
 		const Instance &in = instances[i];
 		if (in.cache_table < 0) {
@@ -453,24 +475,26 @@ void RTGIVolume::_layout_cache(int p_table_start, Vector<float> &r_data) {
 		}
 		int count = blas_cache[in.blas].tris.size() / (TRI_TEXELS * 4);
 		for (int j = 0; j < count; j++, e++) {
-			int res = CLAMP(int(Math::ceil(edges[e] / size)), 1, 64);
-			if (cache_texels + res * res > MAX_CACHE_TEXELS) {
-				res = 0; // Lit at the hit instead.
-			}
-			_push(r_data, Vector3(cache_texels, res, 0), 0);
+			int res = side[e];
+			*table++ = texel;
+			*table++ = res;
+			*table++ = 0;
+			*table++ = 0;
 			for (int y = 0; y < res; y++) {
 				for (int x = 0; x < res; x++) {
 					float u = (x + 0.5) / res;
 					float v = (y + 0.5) / res;
 					// Keep points inside the triangle, a little off its edges.
 					float over = MAX(1.0, (u + v) / 0.98);
-					_push(owners, Vector3(j, i, u / over), v / over);
+					*owner++ = j;
+					*owner++ = i;
+					*owner++ = u / over;
+					*owner++ = v / over;
 				}
 			}
-			cache_texels += res * res;
+			texel += res * res;
 		}
 	}
-	r_data.append_array(owners);
 
 	VisualServer *vs = VisualServer::get_singleton();
 	Size2 view(CACHE_WIDTH, MAX(1, (cache_texels + CACHE_WIDTH - 1) / CACHE_WIDTH));

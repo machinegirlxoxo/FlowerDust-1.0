@@ -121,6 +121,29 @@ static void _add_geometry(Vector<RTGIMesh> &r_meshes, Spatial *p_node) {
 #endif
 }
 
+// Whether anything on the mesh glows. Small lamps light far more than their size
+// suggests, so they are never skipped.
+static bool _glows(const RTGIMesh &p_mesh) {
+	GeometryInstance *gi = Object::cast_to<GeometryInstance>(p_mesh.node);
+	MeshInstance *mi = Object::cast_to<MeshInstance>(p_mesh.node);
+	for (int s = 0; s < p_mesh.mesh->get_surface_count(); s++) {
+		Ref<SpatialMaterial> mat;
+		if (gi) {
+			mat = gi->get_material_override();
+		}
+		if (mat.is_null() && mi) {
+			mat = mi->get_surface_material(s);
+		}
+		if (mat.is_null()) {
+			mat = p_mesh.mesh->surface_get_material(s);
+		}
+		if (mat.is_valid() && mat->get_feature(SpatialMaterial::FEATURE_EMISSION)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void RTGIManager::_gather(Node *p_node, Map<World *, Found> &r_worlds) {
 	Spatial *spatial = Object::cast_to<Spatial>(p_node);
 	if (spatial && spatial->is_inside_world()) {
@@ -190,6 +213,7 @@ void RTGIManager::_scan(SceneTree *p_tree) {
 		// triangle limit is hit.
 		Vector3 anchor = volume->update_anchor(camera_pos);
 		Vector<RTGIDistanceSort> near_meshes;
+		float min_object_size = GLOBAL_GET("rendering/quality/rtgi/min_object_size");
 		for (int i = 0; i < found.meshes.size(); i++) {
 			const RTGIMesh &m = found.meshes[i];
 			AABB box = m.get_global_transform().xform(m.mesh->get_aabb());
@@ -197,7 +221,14 @@ void RTGIManager::_scan(SceneTree *p_tree) {
 					CLAMP(anchor.y, box.position.y, box.position.y + box.size.y),
 					CLAMP(anchor.z, box.position.z, box.position.z + box.size.z));
 			float distance = anchor.distance_to(closest);
-			if (distance <= range * 1.5) {
+			// Far away small things barely change the light. GridMap cells are
+			// kept, as walls are often built from small ones.
+			float size = box.get_longest_axis_size();
+			bool tiny = size < distance * min_object_size && !_glows(m);
+#ifdef MODULE_GRIDMAP_ENABLED
+			tiny = tiny && !Object::cast_to<GridMap>(m.node);
+#endif
+			if (distance <= range * 1.5 && !tiny) {
 				RTGIDistanceSort s = { distance, i };
 				near_meshes.push_back(s);
 			}
