@@ -3656,6 +3656,9 @@ static const char *rtgi_temporal_fragment = R"(
 uniform highp sampler2D current_color;
 uniform highp sampler2D current_depth;
 uniform highp sampler2D history;
+uniform highp sampler2D history_count; // Frames accumulated in each pixel.
+uniform int smart_history;
+uniform highp float max_history;
 uniform highp mat4 inv_view_proj;
 uniform highp mat4 view_proj;
 uniform highp mat4 prev_view_proj;
@@ -3765,6 +3768,43 @@ bool history_probe(highp vec3 pos, out ivec2 old_probe) {
 	return true;
 }
 
+// Blends the four old probes around where this point was, skipping any that
+// were on another surface.
+bool blend_probe_history(highp vec3 pos, out highp vec4 old[4]) {
+	for (int c = 0; c < 4; c++) {
+		old[c] = vec4(0.0);
+	}
+	ivec2 size = textureSize(current_color, 0);
+	highp vec4 prev = prev_view_proj * vec4(pos, 1.0);
+	if (history_valid == 0 || prev.w <= 0.0 || any(greaterThanEqual(abs(prev.xy), vec2(prev.w)))) {
+		return false;
+	}
+	vec2 at = (prev.xy / prev.w * 0.5 + 0.5) * vec2(size) / 4.0 - 0.5;
+	ivec2 base = ivec2(floor(at));
+	vec2 f = at - vec2(base);
+	ivec2 last = textureSize(raw_history, 0).xy - 1;
+	float total = 0.0;
+	for (int i = 0; i < 4; i++) {
+		ivec2 o = ivec2(i & 1, i >> 1);
+		ivec2 q = clamp(base + o, ivec2(0), last);
+		if (abs(texelFetch(history, min(q * 4 + 2, size - 1), 0).a - prev.w) > 0.05 * prev.w) {
+			continue;
+		}
+		float w = max((o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y), 0.001);
+		for (int c = 0; c < 4; c++) {
+			old[c] += texelFetch(raw_history, ivec3(q, c), 0) * w;
+		}
+		total += w;
+	}
+	if (total <= 0.0) {
+		return false;
+	}
+	for (int c = 0; c < 4; c++) {
+		old[c] /= total;
+	}
+	return true;
+}
+
 // Turns the sums over a probe's rays into its four coefficients and blends them
 // with the previous frames. frag_x/y/z hold the sums of light * direction.
 void finish_probe(vec3 n, highp vec3 pos, float rays) {
@@ -3778,6 +3818,16 @@ void finish_probe(vec3 n, highp vec3 pos, float rays) {
 	frag.rgb -= frag_x.rgb * n.x + frag_y.rgb * n.y + frag_z.rgb * n.z;
 
 	// Accumulate where last frame saw the same surface.
+	if (smart_history == 1) {
+		highp vec4 old[4];
+		if (blend_probe_history(pos, old)) {
+			frag = mix(frag, old[0], 0.9);
+			frag_x = mix(frag_x, old[1], 0.9);
+			frag_y = mix(frag_y, old[2], 0.9);
+			frag_z = mix(frag_z, old[3], 0.9);
+		}
+		return;
+	}
 	ivec2 old_probe;
 	if (!history_probe(pos, old_probe)) {
 		return;
@@ -4056,12 +4106,62 @@ void main() {
 	highp float view_w = (view_proj * world).w;
 	vec3 color = texelFetch(current_color, px, 0).rgb;
 	frag = vec4(color, view_w);
+	frag_x = vec4(0.0); // Written to the frame count.
 	highp vec4 prev = prev_view_proj * world;
 	if (history_valid == 0 || depth >= 1.0 || prev.w <= 0.0) {
 		return;
 	}
 	vec2 prev_uv = prev.xy / prev.w * 0.5 + 0.5;
 	if (any(lessThan(prev_uv, vec2(0.0))) || any(greaterThan(prev_uv, vec2(1.0)))) {
+		return;
+	}
+	if (smart_history == 1) {
+		// Blend the four old pixels around the reprojected point that were on
+		// this surface, with their frame counts.
+		vec2 at = prev_uv * size - 0.5;
+		ivec2 base = ivec2(floor(at));
+		vec2 f = at - vec2(base);
+		vec3 old_color = vec3(0.0);
+		float old_count = 0.0;
+		float total = 0.0;
+		for (int i = 0; i < 4; i++) {
+			ivec2 o = ivec2(i & 1, i >> 1);
+			ivec2 q = clamp(base + o, ivec2(0), ivec2(size) - 1);
+			vec4 h = texelFetch(history, q, 0);
+			if (abs(h.a - prev.w) > 0.05 * prev.w) {
+				continue;
+			}
+			float w = max((o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y), 0.001);
+			old_color += h.rgb * w;
+			old_count += texelFetch(history_count, q, 0).r * w;
+			total += w;
+		}
+		if (total <= 0.0) {
+			return;
+		}
+		old_color /= total;
+		float count = min(old_count / total + 1.0, max_history);
+
+		vec3 mean = vec3(0.0);
+		vec3 square = vec3(0.0);
+		for (int y = -1; y <= 1; y++) {
+			for (int x = -1; x <= 1; x++) {
+				vec3 c = texelFetch(current_color, clamp(px + ivec2(x, y), ivec2(0), ivec2(size) - 1), 0).rgb;
+				mean += c;
+				square += c * c;
+			}
+		}
+		mean /= 9.0;
+		vec3 deviation = sqrt(max(square / 9.0 - mean * mean, vec3(0.0)));
+		// History far outside the current noise means the lighting changed:
+		// only then pull it toward the new frame and count again.
+		vec3 away = abs(old_color - mean) / (deviation + 0.02 * mean + 0.002);
+		float changed = smoothstep(1.5, 3.0, max(away.r, max(away.g, away.b)));
+		old_color = mix(old_color, clamp(old_color, mean - deviation, mean + deviation), changed);
+		count = mix(count, min(count, 1.0), changed);
+
+		frag.rgb = mix(old_color, color, 1.0 / (1.0 + count));
+		frag_x = vec4(count);
 		return;
 	}
 	// The rows above the image hold the screen probes.
@@ -4153,6 +4253,7 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 		if (!rt->rtgi_tex[0]) {
 			glGenTextures(2, rt->rtgi_tex);
 			glGenFramebuffers(2, rt->rtgi_fbo);
+			glGenTextures(2, rt->rtgi_count_tex);
 		}
 		glActiveTexture(GL_TEXTURE0);
 		for (int i = 0; i < 2; i++) {
@@ -4164,6 +4265,12 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 			glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_fbo[i]);
 			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rt->rtgi_tex[i], 0);
+			// Same size as the color, so the probe rows are not clipped.
+			glBindTexture(GL_TEXTURE_2D, rt->rtgi_count_tex[i]);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, rt->width, rt->height + (rt->height + 3) / 4 * 4, 0, GL_RED, GL_HALF_FLOAT, nullptr);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, rt->rtgi_count_tex[i], 0);
 		}
 		if (!rt->rtgi_raw_tex[0]) {
 			glGenTextures(2, rt->rtgi_raw_tex);
@@ -4215,8 +4322,18 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 	glBindTexture(GL_TEXTURE_2D, rt->rtgi_tex[rt->rtgi_index]);
 	glViewport(0, 0, rt->width, rt->height);
 	glBindVertexArray(storage->resources.quadie_array);
+	glUniform1i(glGetUniformLocation(p, "history_count"), 9);
+	const bool smart_history = GLOBAL_GET("rendering/quality/rtgi/smart_history");
+	glUniform1i(glGetUniformLocation(p, "smart_history"), smart_history);
+	glUniform1f(glGetUniformLocation(p, "max_history"), float(GLOBAL_GET("rendering/quality/rtgi/history_frames")));
+	glActiveTexture(GL_TEXTURE9);
+	glBindTexture(GL_TEXTURE_2D, rt->rtgi_count_tex[rt->rtgi_index]);
 	glBindFramebuffer(GL_FRAMEBUFFER, rt->rtgi_fbo[cur]);
+	const GLenum color_and_count[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+	glDrawBuffers(2, color_and_count);
 	glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+	glDrawBuffers(1, color_and_count);
+	glBindTexture(GL_TEXTURE_2D, 0);
 
 	// Copy the result back, keeping the frame's alpha.
 	glBindTexture(GL_TEXTURE_2D, rt->rtgi_tex[cur]);
@@ -5773,6 +5890,8 @@ void RasterizerSceneGLES3::set_debug_draw_mode(VS::ViewportDebugDraw p_debug_dra
 
 void RasterizerSceneGLES3::initialize() {
 	GLOBAL_DEF("rendering/quality/rtgi/temporal_denoise", true);
+	GLOBAL_DEF("rendering/quality/rtgi/smart_history", true);
+	GLOBAL_DEF("rendering/quality/rtgi/history_frames", 10);
 	GLOBAL_DEF("rendering/quality/rtgi/screen_traces", true);
 	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_gather", true);
 	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_filter", true);

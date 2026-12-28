@@ -1319,6 +1319,7 @@ public:
 	struct RenderTarget : public RID_Data {
 		// RTGI temporal history: color in rgb, view depth in alpha.
 		GLuint rtgi_tex[2] = { 0, 0 };
+		GLuint rtgi_count_tex[2] = { 0, 0 };
 		GLuint rtgi_fbo[2] = { 0, 0 };
 		// Unfiltered screen probes; the filtered ones live above the image.
 		GLuint rtgi_raw_tex[2] = { 0, 0 };

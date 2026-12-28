@@ -6829,6 +6829,7 @@ void RasterizerStorageGLES3::_render_target_clear(RenderTarget *rt) {
 	if (rt->rtgi_tex[0]) {
 		glDeleteFramebuffers(2, rt->rtgi_fbo);
 		glDeleteTextures(2, rt->rtgi_tex);
+		glDeleteTextures(2, rt->rtgi_count_tex);
 		glDeleteFramebuffers(2, rt->rtgi_raw_fbo);
 		glDeleteTextures(2, rt->rtgi_raw_tex);
 		rt->rtgi_tex[0] = rt->rtgi_tex[1] = 0;
