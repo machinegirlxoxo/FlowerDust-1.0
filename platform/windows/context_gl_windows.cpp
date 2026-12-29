@@ -34,6 +34,8 @@
 
 #include "context_gl_windows.h"
 
+#include "core/project_settings.h"
+
 #include <dwmapi.h>
 
 #define WGL_CONTEXT_MAJOR_VERSION_ARB 0x2091
@@ -187,7 +189,7 @@ Error ContextGL_Windows::initialize() {
 
 	if (opengl_3_context) {
 		int attribs[] = {
-			WGL_CONTEXT_MAJOR_VERSION_ARB, 3, //we want a 3.3 context
+			WGL_CONTEXT_MAJOR_VERSION_ARB, 4, // Try a 4.3 context, then fall back to 3.3.
 			WGL_CONTEXT_MINOR_VERSION_ARB, 3,
 			//and it shall be forward compatible so that we can only use up to date functionality
 			WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
@@ -204,7 +206,14 @@ Error ContextGL_Windows::initialize() {
 			return ERR_CANT_CREATE;
 		}
 
-		HGLRC new_hRC = wglCreateContextAttribsARB(hDC, 0, attribs);
+		HGLRC new_hRC = NULL;
+		if (bool(GLOBAL_GET("rendering/quality/driver/prefer_opengl_4_3"))) {
+			new_hRC = wglCreateContextAttribsARB(hDC, 0, attribs);
+		}
+		if (!new_hRC) {
+			attribs[1] = 3;
+			new_hRC = wglCreateContextAttribsARB(hDC, 0, attribs);
+		}
 		if (!new_hRC) {
 			wglDeleteContext(hRC);
 			return ERR_CANT_CREATE; // Return false

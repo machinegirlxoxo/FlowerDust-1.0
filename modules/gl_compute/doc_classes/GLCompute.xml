@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="GLCompute" inherits="Reference" version="3.5">
+	<brief_description>
+		Runs OpenGL 4.3 compute shaders on supported desktop GLES3 contexts.
+	</brief_description>
+	<description>
+		Compile a GLSL compute shader, attach storage buffers and 2D images, set uniforms, and dispatch work groups. Check [method is_supported] first. This experimental API is available only on Windows and X11 when the GLES3 driver has an OpenGL 4.3 context, and must be called from the main thread without a separate render thread. Use a fallback path for OpenGL 3.3.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="compile">
+			<return type="int" />
+			<argument index="0" name="source" type="String" />
+			<description>
+				Compiles and links a compute shader. Returns [constant OK] on success, or an error code on failure. The shader source should specify a GLSL version supported by the active OpenGL 4.3 context.
+			</description>
+		</method>
+		<method name="dispatch">
+			<return type="int" />
+			<argument index="0" name="x" type="int" />
+			<argument index="1" name="y" type="int" />
+			<argument index="2" name="z" type="int" />
+			<description>
+				Dispatches the compiled compute shader with the given work group counts. Returns an error if no shader is compiled or a count is outside the device limits.
+			</description>
+		</method>
+		<method name="get_buffer">
+			<return type="PoolByteArray" />
+			<argument index="0" name="binding" type="int" />
+			<description>
+				Reads back the storage buffer at [code]binding[/code]. Returns an empty array if the binding has no buffer or this API is unsupported.
+			</description>
+		</method>
+		<method name="get_error_log">
+			<return type="String" />
+			<description>
+				Returns the most recent shader compilation or link error log.
+			</description>
+		</method>
+		<method name="is_supported">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when the GLES3 driver is using OpenGL 4.3 or later and this API can be called from the main thread without a separate render thread.
+			</description>
+		</method>
+		<method name="set_buffer">
+			<return type="int" />
+			<argument index="0" name="binding" type="int" />
+			<argument index="1" name="data" type="PoolByteArray" />
+			<description>
+				Creates or replaces a shader storage buffer at [code]binding[/code]. Returns an error for an invalid binding or empty data.
+			</description>
+		</method>
+		<method name="set_image">
+			<return type="int" />
+			<argument index="0" name="binding" type="int" />
+			<argument index="1" name="texture" type="Texture" />
+			<description>
+				Attaches a 2D texture image at [code]binding[/code] for read/write access during dispatch. The texture must use an uncompressed RGBA8, RGBA16F, RGBA32F, R32F, R8, RG8, or RGB10_A2 format.
+			</description>
+		</method>
+		<method name="set_uniform">
+			<return type="int" />
+			<argument index="0" name="name" type="String" />
+			<argument index="1" name="value" type="Variant" />
+			<description>
+				Sets an active scalar or vector uniform. Supported values are bool, int, float, Vector2, Vector3, and Color.
+			</description>
+		</method>
+	</methods>
+	<constants>
+	</constants>
+</class>

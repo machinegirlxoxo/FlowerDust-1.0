@@ -30,6 +30,8 @@
 
 #include "context_gl_x11.h"
 
+#include "core/project_settings.h"
+
 #ifdef X11_ENABLED
 #if defined(OPENGL_ENABLED)
 #include <stdio.h>
@@ -184,17 +186,40 @@ Error ContextGL_X11::initialize() {
 			ERR_FAIL_COND_V(!p->glx_context, ERR_UNCONFIGURED);
 		} break;
 		case GLES_3_0_COMPATIBLE: {
-			static int context_attribs[] = {
-				GLX_CONTEXT_MAJOR_VERSION_ARB, 3,
+			int context_attribs[] = {
+				GLX_CONTEXT_MAJOR_VERSION_ARB, 4,
 				GLX_CONTEXT_MINOR_VERSION_ARB, 3,
 				GLX_CONTEXT_PROFILE_MASK_ARB, GLX_CONTEXT_CORE_PROFILE_BIT_ARB,
 				GLX_CONTEXT_FLAGS_ARB, GLX_CONTEXT_FORWARD_COMPATIBLE_BIT_ARB /*|GLX_CONTEXT_DEBUG_BIT_ARB*/,
 				None
 			};
 
-			p->glx_context = glXCreateContextAttribsARB(x11_display, fbconfig, nullptr, true, context_attribs);
-			ERR_FAIL_COND_V(ctxErrorOccurred || !p->glx_context, ERR_UNCONFIGURED);
-			p->glx_context_offscreen = glXCreateContextAttribsARB(x11_display, fbconfig, nullptr, true, context_attribs);
+			auto create_context = [&](int p_major) -> GLXContext {
+				context_attribs[1] = p_major;
+				ctxErrorOccurred = false;
+				GLXContext context = glXCreateContextAttribsARB(x11_display, fbconfig, nullptr, true, context_attribs);
+				XSync(x11_display, False);
+				if (ctxErrorOccurred) {
+					if (context) {
+						glXDestroyContext(x11_display, context);
+					}
+					return nullptr;
+				}
+				return context;
+			};
+
+			if (bool(GLOBAL_GET("rendering/quality/driver/prefer_opengl_4_3"))) {
+				p->glx_context = create_context(4);
+			}
+			if (!p->glx_context) {
+				p->glx_context = create_context(3);
+			}
+			if (!p->glx_context) {
+				XSetErrorHandler(oldHandler);
+				XFree(vi);
+				return ERR_UNCONFIGURED;
+			}
+			p->glx_context_offscreen = create_context(context_attribs[1]);
 		} break;
 	}
 

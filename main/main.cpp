@@ -1086,6 +1086,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 	}
 
 	GLOBAL_DEF("rendering/quality/driver/fallback_to_gles2", false);
+	GLOBAL_DEF_RST("rendering/quality/driver/prefer_opengl_4_3", true);
 
 	// Assigning here, to be sure that it appears in docs
 	GLOBAL_DEF("rendering/2d/options/use_nvidia_rect_flicker_workaround", false);
