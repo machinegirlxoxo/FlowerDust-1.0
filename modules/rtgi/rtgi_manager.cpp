@@ -235,7 +235,7 @@ void RTGIManager::_scan(SceneTree *p_tree) {
 			}
 		}
 		near_meshes.sort();
-		float proxy_size = GLOBAL_GET("rendering/quality/rtgi/proxy_object_size");
+		float proxy_size = RTGIQuality::get().proxy_object_size;
 		Vector<RTGIMesh> meshes;
 		for (int i = 0; i < near_meshes.size(); i++) {
 			RTGIMesh mesh = found.meshes[near_meshes[i].index];

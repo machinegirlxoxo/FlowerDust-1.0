@@ -20,6 +20,20 @@ struct RTGIMesh {
 	Transform get_global_transform() const { return node->get_global_transform() * local; }
 };
 
+// rendering/quality/rtgi/preset: 0 Custom, 1 Low, 2 Medium, 3 High, 4 Very Low.
+// A preset only ever turns Environment features off, never on.
+struct RTGIQuality {
+	int preset;
+	int max_rays;
+	float spacing_scale; // Applied to the Environment's probe spacing.
+	bool reflections, shadows, visibility_rays;
+	int cache_texels;
+	float proxy_object_size;
+	int build_triangles;
+
+	static RTGIQuality get();
+};
+
 // The ray tracing state for one World: a BVH of nearby triangles and a set of
 // nested probe grids ("cascades") that follow the camera. Each cascade has twice
 // the probe spacing of the one before and fewer rays.
@@ -98,6 +112,7 @@ private:
 
 	// Sizes the resources were made for.
 	int max_rays;
+	int preset;
 	int cascade_count;
 	float spacing0;
 	float max_distance;

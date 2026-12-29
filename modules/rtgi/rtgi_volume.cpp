@@ -67,6 +67,36 @@ Color RTGIVolume::_texture_average(const Ref<Texture> &p_texture) {
 	return average;
 }
 
+RTGIQuality RTGIQuality::get() {
+	RTGIQuality q;
+	q.preset = CLAMP(int(GLOBAL_GET("rendering/quality/rtgi/preset")), 0, 4);
+	if (q.preset == 0) {
+		q.max_rays = GLOBAL_GET("rendering/quality/rtgi/max_rays_per_probe");
+		q.spacing_scale = 1;
+		q.reflections = q.shadows = q.visibility_rays = true;
+		q.cache_texels = GLOBAL_GET("rendering/quality/rtgi/surface_cache_texels");
+		q.proxy_object_size = GLOBAL_GET("rendering/quality/rtgi/proxy_object_size");
+		q.build_triangles = GLOBAL_GET("rendering/quality/rtgi/build_triangles_per_update");
+		return q;
+	}
+	// Custom (unused here), Low, Medium, High, Very Low.
+	static const int rays[5] = { 0, 48, 96, 256, 32 };
+	static const float spacing[5] = { 1, 1, 1, 1, 1 };
+	static const bool reflections[5] = { true, true, true, true, false };
+	static const bool traced[5] = { true, false, true, true, false };
+	static const int texels[5] = { 0, 1 << 17, 1 << 18, 1 << 19, 1 << 16 };
+	static const float proxy[5] = { 0, 0.15, 0.1, 0.05, 0.2 };
+	static const int build[5] = { 0, 10000, 20000, 40000, 8000 };
+	q.max_rays = rays[q.preset];
+	q.spacing_scale = spacing[q.preset];
+	q.reflections = reflections[q.preset];
+	q.shadows = q.visibility_rays = traced[q.preset];
+	q.cache_texels = texels[q.preset];
+	q.proxy_object_size = proxy[q.preset];
+	q.build_triangles = build[q.preset];
+	return q;
+}
+
 void RTGIVolume::_material_colors(const Ref<Material> &p_mat, Color &r_albedo, Color &r_emission) {
 	r_albedo = Color(0.6, 0.6, 0.6);
 	r_emission = Color(0, 0, 0);
@@ -331,7 +361,7 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 
 	// Building trees is the slow part, so spread it over several updates.
 	// Meshes arrive nearest first.
-	int budget = GLOBAL_GET("rendering/quality/rtgi/build_triangles_per_update");
+	int budget = RTGIQuality::get().build_triangles;
 	if (budget > 0 && built_tris >= budget) {
 		build_pending = true;
 		return 0;
@@ -460,7 +490,7 @@ void RTGIVolume::_layout_cache(int p_table_start, Vector<float> &r_data) {
 	// Table entries, limited like the cache itself.
 	int entries = 0;
 	Vector<float> edges;
-	const int max_texels = CLAMP(int(GLOBAL_GET("rendering/quality/rtgi/surface_cache_texels")), 1 << 16, 1 << 20);
+	const int max_texels = CLAMP(RTGIQuality::get().cache_texels, 1 << 16, 1 << 20);
 	edges.resize(max_texels);
 	float *edge = edges.ptrw();
 	for (int i = 0; i < instances.size(); i++) {
@@ -983,8 +1013,10 @@ void RTGIVolume::_send_environment() {
 	params.push_back(Vector3(NX, NY, NZ));
 	params.push_back(Vector3(spacing0, cascade_count, env->get_rtgi_normal_bias()));
 	params.push_back(Vector3(env->get_rtgi_energy(), full, max_distance));
-	params.push_back(Vector3(env->get_rtgi_probe_visibility_rays() ? 1 : 0, env->get_rtgi_ray_traced_shadows() ? 1 : 0,
-			env->get_rtgi_reflections() ? env->get_rtgi_reflection_max_roughness() : 0));
+	const RTGIQuality quality = RTGIQuality::get();
+	params.push_back(Vector3(quality.visibility_rays && env->get_rtgi_probe_visibility_rays() ? 1 : 0,
+			quality.shadows && env->get_rtgi_ray_traced_shadows() ? 1 : 0,
+			quality.reflections && env->get_rtgi_reflections() ? env->get_rtgi_reflection_max_roughness() : 0));
 	for (int i = 0; i < MAX_CASCADES; i++) {
 		params.push_back(cascades[i].origin);
 	}
@@ -998,20 +1030,19 @@ void RTGIVolume::_send_environment() {
 
 void RTGIVolume::prepare() {
 	// A project wide ceiling, so that weaker cards can run heavier scenes.
-	const int preset = CLAMP(int(GLOBAL_GET("rendering/quality/rtgi/preset")), 0, 3);
-	const int preset_rays[4] = { 0, 48, 96, 256 };
-	int max_probe_rays = preset ? preset_rays[preset] : int(GLOBAL_GET("rendering/quality/rtgi/max_rays_per_probe"));
-	int rays = CLAMP(MIN(env->get_rtgi_rays_per_probe(), max_probe_rays), 16, 256);
-	float spacing = CLAMP(env->get_rtgi_probe_spacing(), 0.25f, 16.0f);
+	const RTGIQuality quality = RTGIQuality::get();
+	int rays = CLAMP(MIN(env->get_rtgi_rays_per_probe(), quality.max_rays), 16, 256);
+	float spacing = CLAMP(env->get_rtgi_probe_spacing() * quality.spacing_scale, 0.25f, 16.0f);
 	float distance = MAX(env->get_rtgi_max_distance(), 1.0f);
 	// Enough cascades to reach the maximum distance ahead of the camera.
 	int count = 1;
 	while (count < MAX_CASCADES && (NX - 1) * 0.5 * 1.75 * spacing * (1 << (count - 1)) < distance) {
 		count++;
 	}
-	if (!resources_ready || rays != max_rays || count != cascade_count || spacing != spacing0) {
+	if (!resources_ready || quality.preset != preset || rays != max_rays || count != cascade_count || spacing != spacing0) {
 		_free_resources();
 		max_rays = rays;
+		preset = quality.preset;
 		cascade_count = count;
 		spacing0 = spacing;
 		_create_resources();
@@ -1165,7 +1196,7 @@ void RTGIVolume::update(Camera *p_camera, RID p_root_viewport) {
 		vs->material_set_param(lit[m], "sky", Vector3(sky.r, sky.g, sky.b));
 		vs->material_set_param(lit[m], "bounce", env->get_rtgi_bounce());
 		vs->material_set_param(lit[m], "normal_bias", env->get_rtgi_normal_bias());
-		vs->material_set_param(lit[m], "probe_visibility", env->get_rtgi_probe_visibility_rays() ? 1.0 : 0.0);
+		vs->material_set_param(lit[m], "probe_visibility", RTGIQuality::get().visibility_rays && env->get_rtgi_probe_visibility_rays() ? 1.0 : 0.0);
 		vs->material_set_param(lit[m], "cascades", cascade_count);
 		// Earlier light is read where each cascade was when it was last written.
 		for (int i = 0; i < MAX_CASCADES; i++) {
@@ -1213,6 +1244,7 @@ void RTGIVolume::update(Camera *p_camera, RID p_root_viewport) {
 RTGIVolume::RTGIVolume() {
 	resources_ready = false;
 	max_rays = 0;
+	preset = 0;
 	cascade_count = 0;
 	spacing0 = 0;
 	max_distance = 0;

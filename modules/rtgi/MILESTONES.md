@@ -105,3 +105,25 @@ Still limiting big worlds: each rebuild repacks and uploads the whole scene and
 relights the whole surface cache; the node tree is scanned in full; at most 4096
 instances and 200000 triangles; meshes past the budget are missing until a later
 update; positions lose precision far from the origin.
+
+## Quality presets
+
+`rendering/quality/rtgi/preset`. Custom uses the single settings. The others
+override them, and never switch on something the Environment has off.
+
+| | Very Low | Low | Medium | High |
+|---|---|---|---|---|
+| Rays per world probe, at most | 32 | 48 | 96 | 256 |
+| Screen probe spacing | 16 px | 8 px | 6 px | 4 px |
+| Importance sampling | off | off | on | on |
+| Reflections | off | on | on | on |
+| Ray traced shadows, visibility rays | off | off | on | on |
+| Surface cache texels | 65536 | 131072 | 262144 | 524288 |
+| Box stand-in size | 0.2 | 0.15 | 0.1 | 0.05 |
+| Triangles built per update | 8000 | 10000 | 20000 | 40000 |
+| Demo room, ms per frame | 394 | 481 | 584 | 669 |
+| Difference from High, levels of 255 | 1.8 | 0.9 | 0.6 | - |
+
+Demo room, 640x360, llvmpipe, optimized build, one run each. The Environment's
+64 rays per probe applied, so High did not reach 256. Real graphics cards will
+behave differently. GLES2 has no ray traced GI at any preset.

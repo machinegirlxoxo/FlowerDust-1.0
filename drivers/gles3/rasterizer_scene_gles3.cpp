@@ -4251,8 +4251,9 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 	if (!linked) {
 		return;
 	}
-	const int preset = CLAMP(int(GLOBAL_GET("rendering/quality/rtgi/preset")), 0, 3);
-	const int preset_spacing[4] = { 0, 8, 6, 4 };
+	const int preset = CLAMP(int(GLOBAL_GET("rendering/quality/rtgi/preset")), 0, 4);
+	const int preset_spacing[5] = { 0, 8, 6, 4, 16 };
+	const bool use_gather = bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_gather"));
 	const int probe_px = preset ? preset_spacing[preset] : CLAMP(int(GLOBAL_GET("rendering/quality/rtgi/screen_probe_spacing")), 4, 16);
 	const int probes_w = (rt->width + probe_px - 1) / probe_px;
 	const int probes_h = (rt->height + probe_px - 1) / probe_px;
@@ -4354,7 +4355,7 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 
 	// Screen probes for the next frame, traced against this one.
 	glUniform1i(glGetUniformLocation(p, "copy_only"), 2);
-	glUniform1i(glGetUniformLocation(p, "gather_rays"), bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_gather")) ? 16 : 0);
+	glUniform1i(glGetUniformLocation(p, "gather_rays"), use_gather ? 16 : 0);
 	glUniform1f(glGetUniformLocation(p, "gather_reach"), rtgi_gather_reach);
 	glUniform1f(glGetUniformLocation(p, "gather_frame"), float(storage->frame.count % 8));
 	// The same scene, probes and lights the surfaces are shaded with.
@@ -4392,7 +4393,7 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 	glUniform1i(glGetUniformLocation(p, "directional"), bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_directional")));
 	glActiveTexture(GL_TEXTURE5);
 	glBindTexture(GL_TEXTURE_2D_ARRAY, rt->rtgi_raw_tex[rt->rtgi_index]);
-	const bool importance = bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_gather")) && (preset ? preset > 1 : bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_importance_sampling")));
+	const bool importance = use_gather && (preset ? preset == 2 || preset == 3 : bool(GLOBAL_GET("rendering/quality/rtgi/screen_probe_importance_sampling")));
 	if (importance) {
 		if (!rt->rtgi_ray_fbo) {
 			_rtgi_create_importance_buffers(rt, probes_w, probes_h);
@@ -5906,7 +5907,7 @@ void RasterizerSceneGLES3::initialize() {
 	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_importance_sampling", true);
 	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_world_rays", true);
 	GLOBAL_DEF("rendering/quality/rtgi/preset", 0);
-	ProjectSettings::get_singleton()->set_custom_property_info("rendering/quality/rtgi/preset", PropertyInfo(Variant::INT, "rendering/quality/rtgi/preset", PROPERTY_HINT_ENUM, "Custom,Low,Medium,High"));
+	ProjectSettings::get_singleton()->set_custom_property_info("rendering/quality/rtgi/preset", PropertyInfo(Variant::INT, "rendering/quality/rtgi/preset", PROPERTY_HINT_ENUM, "Custom,Low,Medium,High,Very Low"));
 	GLOBAL_DEF("rendering/quality/rtgi/screen_probe_spacing", 4);
 	ProjectSettings::get_singleton()->set_custom_property_info("rendering/quality/rtgi/screen_probe_spacing", PropertyInfo(Variant::INT, "rendering/quality/rtgi/screen_probe_spacing", PROPERTY_HINT_RANGE, "4,16,1"));
 	render_pass = 0;
