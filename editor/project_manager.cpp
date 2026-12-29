@@ -46,6 +46,7 @@
 #include "scene/gui/center_container.h"
 #include "scene/gui/line_edit.h"
 #include "scene/gui/margin_container.h"
+#include "scene/gui/option_button.h"
 #include "scene/gui/panel_container.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/texture_rect.h"
@@ -2093,6 +2094,7 @@ void ProjectManager::_open_selected_projects_ask() {
 
 void ProjectManager::_run_project_confirm() {
 	Vector<ProjectList::Item> selected_list = _project_list->get_selected_projects();
+	const String opengl_version = run_project_renderer->get_selected_metadata();
 
 	for (int i = 0; i < selected_list.size(); ++i) {
 		const String &selected_main = selected_list[i].main_scene;
@@ -2118,6 +2120,8 @@ void ProjectManager::_run_project_confirm() {
 
 		args.push_back("--path");
 		args.push_back(path);
+		args.push_back("--opengl-version");
+		args.push_back(opengl_version);
 
 		if (OS::get_singleton()->is_disable_crash_handler()) {
 			args.push_back("--disable-crash-handler");
@@ -2129,6 +2133,10 @@ void ProjectManager::_run_project_confirm() {
 		Error err = OS::get_singleton()->execute(exec, args, false, &pid);
 		ERR_FAIL_COND(err);
 	}
+}
+
+void ProjectManager::_run_project_select_renderer() {
+	run_project_dialog->popup_centered_minsize();
 }
 
 // When you press the "Run" button
@@ -2143,7 +2151,7 @@ void ProjectManager::_run_project() {
 		multi_run_ask->set_text(vformat(TTR("Are you sure to run %d projects at once?"), selected_list.size()));
 		multi_run_ask->popup_centered_minsize();
 	} else {
-		_run_project_confirm();
+		_run_project_select_renderer();
 	}
 }
 
@@ -2356,6 +2364,7 @@ void ProjectManager::_bind_methods() {
 	ClassDB::bind_method("_open_selected_projects", &ProjectManager::_open_selected_projects);
 	ClassDB::bind_method(D_METHOD("_global_menu_action"), &ProjectManager::_global_menu_action, DEFVAL(Variant()));
 	ClassDB::bind_method("_run_project", &ProjectManager::_run_project);
+	ClassDB::bind_method("_run_project_select_renderer", &ProjectManager::_run_project_select_renderer);
 	ClassDB::bind_method("_run_project_confirm", &ProjectManager::_run_project_confirm);
 	ClassDB::bind_method("_scan_projects", &ProjectManager::_scan_projects);
 	ClassDB::bind_method("_scan_begin", &ProjectManager::_scan_begin);
@@ -2710,8 +2719,28 @@ ProjectManager::ProjectManager() {
 
 	multi_run_ask = memnew(ConfirmationDialog);
 	multi_run_ask->get_ok()->set_text(TTR("Run"));
-	multi_run_ask->get_ok()->connect("pressed", this, "_run_project_confirm");
+	multi_run_ask->get_ok()->connect("pressed", this, "_run_project_select_renderer");
 	gui_base->add_child(multi_run_ask);
+
+	run_project_dialog = memnew(ConfirmationDialog);
+	run_project_dialog->set_text(TTR("Choose the renderer for this launch."));
+	run_project_dialog->get_ok()->set_text(TTR("Run"));
+	run_project_dialog->get_ok()->connect("pressed", this, "_run_project_confirm");
+	gui_base->add_child(run_project_dialog);
+
+	run_project_renderer = memnew(OptionButton);
+	const String os_name = OS::get_singleton()->get_name();
+	if (os_name == "Windows" || os_name == "X11") {
+		run_project_renderer->add_item(TTR("OpenGL 4.3 (GLES3; falls back to 3.3)"));
+		run_project_renderer->set_item_metadata(0, "4.3");
+	}
+	run_project_renderer->add_item(TTR("OpenGL 3.3 (GLES3)"));
+	run_project_renderer->set_item_metadata(run_project_renderer->get_item_count() - 1, "3.3");
+	run_project_renderer->add_item(TTR("OpenGL ES 2.0"));
+	run_project_renderer->set_item_metadata(run_project_renderer->get_item_count() - 1, "2.0");
+	VBoxContainer *run_project_vb = memnew(VBoxContainer);
+	run_project_dialog->add_child(run_project_vb);
+	run_project_vb->add_child(run_project_renderer);
 
 	multi_scan_ask = memnew(ConfirmationDialog);
 	multi_scan_ask->get_ok()->set_text(TTR("Scan"));

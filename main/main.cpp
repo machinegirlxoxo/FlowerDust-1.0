@@ -285,6 +285,7 @@ void Main::print_help(const char *p_binary) {
 		OS::get_singleton()->print("'%s'", OS::get_singleton()->get_video_driver_name(i));
 	}
 	OS::get_singleton()->print(").\n");
+	OS::get_singleton()->print("  --opengl-version <version>       OpenGL context version (4.3, 3.3, or 2.0; 2.0 uses GLES2).\n");
 	OS::get_singleton()->print("\n");
 
 #ifndef SERVER_ENABLED
@@ -438,6 +439,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 	I = args.front();
 
 	String video_driver = "";
+	String opengl_version = "";
 	String audio_driver = "";
 	String tablet_driver = "";
 	String project_path = ".";
@@ -581,6 +583,38 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 				N = I->next()->next();
 			} else {
 				OS::get_singleton()->print("Missing video driver argument, aborting.\n");
+				goto error;
+			}
+		} else if (I->get() == "--opengl-version") {
+			if (I->next()) {
+				opengl_version = I->next()->get();
+				if (opengl_version == "2.0") {
+					video_driver = "GLES2";
+				} else if (opengl_version == "3.3" || opengl_version == "4.3") {
+					video_driver = "GLES3";
+				} else {
+					OS::get_singleton()->print(
+							"Invalid OpenGL version '%s'. Valid options are '4.3', '3.3', and '2.0'.\n",
+							opengl_version.utf8().get_data());
+					goto error;
+				}
+
+				bool found_driver = false;
+				for (int i = 0; i < OS::get_singleton()->get_video_driver_count(); i++) {
+					if (video_driver == OS::get_singleton()->get_video_driver_name(i)) {
+						found_driver = true;
+						break;
+					}
+				}
+				if (!found_driver) {
+					OS::get_singleton()->print("OpenGL version '%s' requires unavailable video driver '%s'.\n",
+							opengl_version.utf8().get_data(), video_driver.utf8().get_data());
+					goto error;
+				}
+
+				N = I->next()->next();
+			} else {
+				OS::get_singleton()->print("Missing OpenGL version argument, aborting.\n");
 				goto error;
 			}
 #ifndef SERVER_ENABLED
@@ -1087,6 +1121,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 
 	GLOBAL_DEF("rendering/quality/driver/fallback_to_gles2", false);
 	GLOBAL_DEF_RST("rendering/quality/driver/prefer_opengl_4_3", true);
+	if (opengl_version != "") {
+		ProjectSettings::get_singleton()->set("rendering/quality/driver/prefer_opengl_4_3", opengl_version == "4.3");
+	}
 
 	// Assigning here, to be sure that it appears in docs
 	GLOBAL_DEF("rendering/2d/options/use_nvidia_rect_flicker_workaround", false);
@@ -1284,6 +1321,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 error:
 
 	video_driver = "";
+	opengl_version = "";
 	audio_driver = "";
 	tablet_driver = "";
 	project_path = "";

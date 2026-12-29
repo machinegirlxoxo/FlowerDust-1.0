@@ -42,6 +42,7 @@
 class ProjectDialog;
 class ProjectList;
 class ProjectListFilter;
+class OptionButton;
 
 class ProjectManager : public Control {
 	GDCLASS(ProjectManager, Control);
@@ -69,6 +70,8 @@ class ProjectManager : public Control {
 	ConfirmationDialog *erase_missing_ask;
 	ConfirmationDialog *multi_open_ask;
 	ConfirmationDialog *multi_run_ask;
+	ConfirmationDialog *run_project_dialog;
+	OptionButton *run_project_renderer;
 	ConfirmationDialog *multi_scan_ask;
 	ConfirmationDialog *ask_update_settings;
 	ConfirmationDialog *open_templates = nullptr;
@@ -90,6 +93,7 @@ class ProjectManager : public Control {
 	void _open_asset_library();
 	void _scan_projects();
 	void _run_project();
+	void _run_project_select_renderer();
 	void _run_project_confirm();
 	void _open_selected_projects();
 	void _open_selected_projects_ask();
