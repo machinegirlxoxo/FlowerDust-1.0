@@ -15,6 +15,7 @@ struct RTGIMesh {
 	Ref<Mesh> mesh;
 	Transform local; // Relative to the node.
 	int element; // Which one of the node's meshes.
+	bool proxy; // Far away: trace its bounding box instead.
 
 	Transform get_global_transform() const { return node->get_global_transform() * local; }
 };
@@ -37,7 +38,6 @@ public:
 		MAX_TILES = 128,
 		TRI_TEXELS = 6,
 		CACHE_WIDTH = 512,
-		MAX_CACHE_TEXELS = 1 << 18,
 		CACHE_PER_UPDATE = 1 << 14,
 		IDLE_INTERVAL = 8,
 	};
@@ -109,6 +109,10 @@ private:
 	int node_texels; // Size of all BLAS nodes; triangles follow them.
 	uint64_t scene_hash;
 	bool has_geometry;
+	// Triangles of new trees built by the rebuild in progress, and whether
+	// some meshes were left for a later one.
+	int built_tris;
+	bool build_pending;
 	Map<uint64_t, Array> mesh_cache;
 	Map<ObjectID, Color> texture_cache;
 

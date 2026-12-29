@@ -8,7 +8,7 @@ with original code. Hardware ray tracing is out of scope (not available here).
 | 10 | History: per-pixel frame count, four-sample reprojection, clamp only on real change | Done, software renderer only |
 | 11 | PC quality presets: screen probe spacing and ray count | Done, software renderer only |
 | 12 | Open worlds, part 1: skip tiny distant objects, faster rebuilds | Done, software renderer only |
-| 12b | Open worlds, part 2: spread rebuilds over frames, low detail far away | |
+| 12b | Open worlds, part 2: spread rebuilds over frames, low detail far away | Partly done, software renderer only |
 | 13 | Extra screen probes on thin objects and edges | Skipped: little to gain (see below) |
 | 14 | Short range ambient occlusion | Done: Godot's SSAO already works |
 | 15 | Reflection denoiser | Next |
@@ -76,3 +76,32 @@ complexity for now.
 
 14: No new code. Turn on `ssao_enabled` in the Environment. A radius of 0.5 and
 intensity of 1 is a reasonable start.
+
+## Milestone 12b results
+
+Settings under `rendering/quality/rtgi` (0 turns each of the first three off):
+
+- `build_triangles_per_update` (20000): new trees are built over several updates,
+  nearest first.
+- `proxy_object_size` (0.1): an object smaller than this times its distance is
+  traced as its bounding box, in one average color.
+- `cache_full_detail_distance` (16): farther surfaces get fewer cache texels.
+- `surface_cache_texels` (262144): size of the surface cache.
+
+Test: 4000 spheres (200 meshes) over 240 x 240 units, max distance 60, camera
+driving 60 units. Optimized build, llvmpipe, 16 rays, screen probe gather off,
+one run each. Old is the first three settings at 0.
+
+| | Old | New |
+|---|---|---|
+| First rebuild | 292 ms | 29 ms, complete after three updates |
+| Later rebuilds while driving | 54 to 86 ms | 21 to 40 ms |
+| Worst frame (not drawn, CPU only) | 91 ms | 43 ms |
+
+The two final images differ by 1 to 2 levels out of 255 on average. Faint square
+patches show under some spheres with stand-ins.
+
+Still limiting big worlds: each rebuild repacks and uploads the whole scene and
+relights the whole surface cache; the node tree is scanned in full; at most 4096
+instances and 200000 triangles; meshes past the budget are missing until a later
+update; positions lose precision far from the origin.

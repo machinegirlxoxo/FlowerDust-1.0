@@ -71,6 +71,7 @@ static void _add_mesh(Vector<RTGIMesh> &r_meshes, Spatial *p_node, const Ref<Mes
 	m.mesh = p_mesh;
 	m.local = p_local;
 	m.element = p_element;
+	m.proxy = false;
 	r_meshes.push_back(m);
 }
 
@@ -234,9 +235,18 @@ void RTGIManager::_scan(SceneTree *p_tree) {
 			}
 		}
 		near_meshes.sort();
+		float proxy_size = GLOBAL_GET("rendering/quality/rtgi/proxy_object_size");
 		Vector<RTGIMesh> meshes;
 		for (int i = 0; i < near_meshes.size(); i++) {
-			meshes.push_back(found.meshes[near_meshes[i].index]);
+			RTGIMesh mesh = found.meshes[near_meshes[i].index];
+			// Things that look small from here only need their rough shape.
+			// Lamps keep theirs, and so do GridMap walls.
+			AABB box = mesh.get_global_transform().xform(mesh.mesh->get_aabb());
+			mesh.proxy = box.get_longest_axis_size() < near_meshes[i].distance * proxy_size && !_glows(mesh);
+#ifdef MODULE_GRIDMAP_ENABLED
+			mesh.proxy = mesh.proxy && !Object::cast_to<GridMap>(mesh.node);
+#endif
+			meshes.push_back(mesh);
 		}
 		volume->set_meshes(meshes, camera_pos);
 

@@ -1,6 +1,8 @@
 #include "rtgi_volume.h"
 
 #include "core/math/math_funcs.h"
+#include "core/os/os.h"
+#include "core/print_string.h"
 #include "core/project_settings.h"
 #include "core/sort_array.h"
 #include "rtgi_shaders.h"
@@ -321,12 +323,59 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 		key = hash_djb2_one_64(tiles[i], key);
 	}
 
+	key = hash_djb2_one_64(p_mesh.proxy, key);
+
 	if (blas_cache.has(key)) {
 		return key;
 	}
 
+	// Building trees is the slow part, so spread it over several updates.
+	// Meshes arrive nearest first.
+	int budget = GLOBAL_GET("rendering/quality/rtgi/build_triangles_per_update");
+	if (budget > 0 && built_tris >= budget) {
+		build_pending = true;
+		return 0;
+	}
+
 	Vector<Tri> tris;
-	for (int i = 0; i < surfaces.size(); i++) {
+	if (p_mesh.proxy && surfaces.size()) {
+		// Twelve triangles around the mesh, in its average color.
+		Tri tri = surfaces[0].proto;
+		Color sum(0, 0, 0);
+		for (int i = 0; i < surfaces.size(); i++) {
+			sum += surfaces[i].proto.albedo;
+		}
+		tri.albedo = sum * (1.0 / surfaces.size());
+		tri.albedo_tile = -1;
+		tri.emission_tile = -1;
+		AABB box = mesh->get_aabb();
+		tiles.clear();
+		for (int axis = 0; axis < 3; axis++) {
+			for (int side = 0; side < 2; side++) {
+				int u = (axis + 1) % 3, w = (axis + 2) % 3;
+				Vector3 corner[4];
+				for (int c = 0; c < 4; c++) {
+					Vector3 p = box.position;
+					p[axis] += side ? box.size[axis] : 0;
+					p[u] += (c == 1 || c == 2) ? box.size[u] : 0;
+					p[w] += (c >= 2) ? box.size[w] : 0;
+					corner[c] = p;
+				}
+				for (int half = 0; half < 2; half++) {
+					tri.v0 = corner[0];
+					tri.v1 = corner[half + 1];
+					tri.v2 = corner[half + 2];
+					// The shaders take cross(v2 - v0, v1 - v0) as the front.
+					float out = (tri.v2 - tri.v0).cross(tri.v1 - tri.v0)[axis];
+					if ((out > 0) != (side == 1)) {
+						SWAP(tri.v1, tri.v2);
+					}
+					tris.push_back(tri);
+				}
+			}
+		}
+	}
+	for (int i = 0; i < surfaces.size() && !p_mesh.proxy; i++) {
 		const Surface &surface = surfaces[i];
 		// Reading a mesh back from the GPU is slow, so keep what was read.
 		Array arrays = mesh_cache.has(surface.array_key) ? mesh_cache[surface.array_key] : mesh->surface_get_arrays(surface.index);
@@ -372,6 +421,7 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 		return 0;
 	}
 	r_tri_total += tris.size();
+	built_tris += tris.size();
 
 	Vector<Prim> prims;
 	prims.resize(tris.size());
@@ -410,24 +460,35 @@ void RTGIVolume::_layout_cache(int p_table_start, Vector<float> &r_data) {
 	// Table entries, limited like the cache itself.
 	int entries = 0;
 	Vector<float> edges;
-	edges.resize(MAX_CACHE_TEXELS);
+	const int max_texels = CLAMP(int(GLOBAL_GET("rendering/quality/rtgi/surface_cache_texels")), 1 << 16, 1 << 20);
+	edges.resize(max_texels);
 	float *edge = edges.ptrw();
 	for (int i = 0; i < instances.size(); i++) {
 		Instance &in = instances.write[i];
 		const BLAS &blas = blas_cache[in.blas];
 		int count = blas.tris.size() / (TRI_TEXELS * 4);
 		in.cache_table = -1;
-		if (entries + count > MAX_CACHE_TEXELS) {
+		if (entries + count > max_texels) {
 			continue;
 		}
 		in.cache_table = p_table_start + entries;
 		entries += count;
 		const float *t = blas.tris.ptr();
+		// Far surfaces get fewer texels, down to a quarter each way.
+		float detail = 1.0;
+		float near_range = GLOBAL_GET("rendering/quality/rtgi/cache_full_detail_distance");
+		if (near_range > 0 && has_anchor) {
+			AABB box = in.transform.xform(blas.aabb);
+			Vector3 closest(CLAMP(anchor.x, box.position.x, box.position.x + box.size.x),
+					CLAMP(anchor.y, box.position.y, box.position.y + box.size.y),
+					CLAMP(anchor.z, box.position.z, box.position.z + box.size.z));
+			detail = CLAMP(near_range / MAX(anchor.distance_to(closest), 0.001f), 0.25f, 1.0f);
+		}
 		for (int j = 0; j < count; j++) {
 			const float *d = t + j * TRI_TEXELS * 4;
 			Vector3 e1 = in.transform.basis.xform(Vector3(d[4], d[5], d[6]));
 			Vector3 e2 = in.transform.basis.xform(Vector3(d[8], d[9], d[10]));
-			edge[entries - count + j] = MAX(MAX(e1.length(), e2.length()), e1.distance_to(e2));
+			edge[entries - count + j] = MAX(MAX(e1.length(), e2.length()), e1.distance_to(e2)) * detail;
 		}
 	}
 
@@ -441,7 +502,7 @@ void RTGIVolume::_layout_cache(int p_table_start, Vector<float> &r_data) {
 			int res = CLAMP(int(Math::ceil(edges[i] / size)), 1, 64);
 			total += res * res;
 		}
-		if (total <= MAX_CACHE_TEXELS) {
+		if (total <= max_texels) {
 			break;
 		}
 	}
@@ -455,7 +516,7 @@ void RTGIVolume::_layout_cache(int p_table_start, Vector<float> &r_data) {
 	cache_texels = 0;
 	for (int i = 0; i < edges.size(); i++) {
 		int res = CLAMP(int(Math::ceil(edges[i] / size)), 1, 64);
-		if (cache_texels + res * res > MAX_CACHE_TEXELS) {
+		if (cache_texels + res * res > max_texels) {
 			res = 0; // Lit at the hit instead.
 		}
 		side[i] = res;
@@ -576,6 +637,8 @@ void RTGIVolume::_pack_dynamic(Vector<float> &r_data) const {
 
 void RTGIVolume::_rebuild_geometry(const Vector<RTGIMesh> &p_meshes) {
 	instances.clear();
+	built_tris = 0;
+	build_pending = false;
 	Map<uint64_t, Array> used_arrays;
 	Map<uint64_t, Vector2> offsets; // BLAS key to node and triangle start.
 	Vector<float> node_data, tri_data;
@@ -584,7 +647,7 @@ void RTGIVolume::_rebuild_geometry(const Vector<RTGIMesh> &p_meshes) {
 	Map<uint64_t, uint64_t> found_keys;
 	for (int i = 0; i < p_meshes.size() && instances.size() < MAX_INSTANCES; i++) {
 		const RTGIMesh &m = p_meshes[i];
-		uint64_t source = hash_djb2_one_64(m.mesh->get_instance_id(), hash_djb2_one_64(m.node->get_instance_id()));
+		uint64_t source = hash_djb2_one_64(m.proxy, hash_djb2_one_64(m.mesh->get_instance_id(), hash_djb2_one_64(m.node->get_instance_id())));
 		if (!found_keys.has(source)) {
 			found_keys[source] = _get_blas(m, tri_total, used_arrays);
 		}
@@ -726,6 +789,7 @@ void RTGIVolume::set_meshes(const Vector<RTGIMesh> &p_meshes, const Vector3 &p_c
 		Ref<Mesh> mesh = m.mesh;
 		uint64_t h = hash_djb2_one_64(m.node->get_instance_id());
 		h = hash_djb2_one_64(m.element, h);
+		h = hash_djb2_one_64(m.proxy, h);
 		h = hash_djb2_one_64(mesh->get_instance_id(), h);
 		h = hash_djb2_one_64(_cast_shadows_setting(m), h);
 		h = hash_djb2_one_64(Variant(mesh->get_aabb()).hash(), h);
@@ -751,9 +815,13 @@ void RTGIVolume::set_meshes(const Vector<RTGIMesh> &p_meshes, const Vector3 &p_c
 		total += h;
 	}
 	has_geometry = true;
-	if (total != scene_hash) {
+	if (total != scene_hash || build_pending) {
 		scene_hash = total;
+		uint64_t from = OS::get_singleton()->get_ticks_usec();
 		_rebuild_geometry(p_meshes);
+		print_verbose(vformat("RTGI rebuild: %d ms, %d of %d meshes, %d new triangles%s.",
+				int((OS::get_singleton()->get_ticks_usec() - from) / 1000), instances.size(), p_meshes.size(), built_tris,
+				build_pending ? ", more to come" : ""));
 		still_ticks = 0;
 		env_sent = false; // The data texture may have been reallocated.
 		return;
@@ -1151,6 +1219,8 @@ RTGIVolume::RTGIVolume() {
 	scene_hash = 0;
 	has_geometry = false;
 	has_anchor = false;
+	built_tris = 0;
+	build_pending = false;
 	instance_capacity = 64;
 	node_texels = 0;
 	cache_texels = 0;
