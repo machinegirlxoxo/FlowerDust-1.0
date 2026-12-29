@@ -215,10 +215,14 @@ vec3 direct_light(vec3 p, vec3 n) {
 			}
 			l = rel / max(dist, 1e-5);
 			att = pow(max(1.0 - dist / b.w, 0.0), c.w);
+			if (d.w > 0.5) {
+				att *= att * (2.0 - att);
+			}
 			if (a.w > 1.5) {
 				float scos = max(dot(-l, b.xyz), d.x);
 				float rim = max(1e-4, (1.0 - scos) / (1.0 - d.x));
-				att *= 1.0 - pow(rim, d.y);
+				float edge = 1.0 - pow(rim, d.y);
+				att *= d.w > 0.5 ? edge * edge * (2.0 - edge) : edge;
 			}
 		}
 		float ndl = dot(n, l);

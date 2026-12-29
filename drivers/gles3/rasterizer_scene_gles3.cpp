@@ -5912,6 +5912,9 @@ void RasterizerSceneGLES3::initialize() {
 	ProjectSettings::get_singleton()->set_custom_property_info("rendering/quality/rtgi/screen_probe_spacing", PropertyInfo(Variant::INT, "rendering/quality/rtgi/screen_probe_spacing", PROPERTY_HINT_RANGE, "4,16,1"));
 	render_pass = 0;
 
+	if (GLOBAL_GET("rendering/quality/shading/soft_light_falloff")) {
+		state.scene_shader.add_custom_define("#define USE_SOFT_LIGHT_FALLOFF\n");
+	}
 	state.scene_shader.init();
 
 	{

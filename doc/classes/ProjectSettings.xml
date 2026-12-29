@@ -1740,6 +1740,9 @@
 		<member name="rendering/quality/shading/force_vertex_shading.mobile" type="bool" setter="" getter="" default="true">
 			Lower-end override for [member rendering/quality/shading/force_vertex_shading] on mobile devices, due to performance concerns or driver support. If lighting looks broken after exporting the project to a mobile platform, try disabling this setting.
 		</member>
+		<member name="rendering/quality/shading/soft_light_falloff" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], [OmniLight] and [SpotLight] fade out smoothly at the edge of their range and cone instead of ending on a visible edge. Lights look a little dimmer toward their edges; raise the energy or range to compensate, or set this to [code]false[/code] for the stock Godot falloff. With [member rendering/quality/shading/use_physical_light_attenuation], only the cone edge changes. Lightmap and [GIProbe] baking still use the stock falloff. Changes take effect after a restart.
+		</member>
 		<member name="rendering/quality/shading/use_physical_light_attenuation" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables new physical light attenuation for [OmniLight]s and [SpotLight]s. This results in more realistic lighting appearance with a very small performance cost. When physical light attenuation is enabled, lights will appear to be darker as a result of the new attenuation formula. This can be compensated by adjusting the lights' energy or attenuation values.
 			Changes to this setting will only be applied upon restarting the application.

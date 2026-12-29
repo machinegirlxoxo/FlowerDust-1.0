@@ -3989,6 +3989,9 @@ void RasterizerSceneGLES2::set_debug_draw_mode(VS::ViewportDebugDraw p_debug_dra
 }
 
 void RasterizerSceneGLES2::initialize() {
+	if (GLOBAL_GET("rendering/quality/shading/soft_light_falloff")) {
+		state.scene_shader.add_custom_define("#define USE_SOFT_LIGHT_FALLOFF\n");
+	}
 	state.scene_shader.init();
 
 	state.scene_shader.set_conditional(SceneShaderGLES2::USE_RGBA_SHADOWS, storage->config.use_rgba_3d_shadows);

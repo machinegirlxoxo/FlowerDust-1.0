@@ -1068,6 +1068,8 @@ void RTGIVolume::update(Camera *p_camera, RID p_root_viewport) {
 	Vector<float> d;
 	int new_light_count = 0;
 	Vector<Vector3> new_reflection_lights;
+	// Bounced light falls off the same way the direct light does.
+	const float soft = bool(GLOBAL_GET("rendering/quality/shading/soft_light_falloff")) ? 1 : 0;
 	for (int i = 0; i < light_ids.size() && new_light_count < MAX_LIGHTS; i++) {
 		Light *l = Object::cast_to<Light>(ObjectDB::get_instance(light_ids[i]));
 		if (!l || !l->is_inside_tree() || !l->is_visible_in_tree()) {
@@ -1096,14 +1098,14 @@ void RTGIVolume::update(Camera *p_camera, RID p_root_viewport) {
 		_push(d, xf.origin, type);
 		_push(d, dir, range);
 		_push(d, Vector3(c.r, c.g, c.b), att);
-		_push(d, Vector3(cos_angle, spot_att, 1), 0); // Rays always test visibility.
+		_push(d, Vector3(cos_angle, spot_att, 1), soft); // Rays always test visibility.
 		if (new_reflection_lights.size() < 8 * 5) {
 			Color direct = l->get_color().to_linear() * l->get_param(Light::PARAM_ENERGY) * (l->is_negative() ? -1.0 : 1.0);
 			new_reflection_lights.push_back(xf.origin);
 			new_reflection_lights.push_back(dir);
 			new_reflection_lights.push_back(Vector3(direct.r, direct.g, direct.b));
 			new_reflection_lights.push_back(Vector3(range, att, type));
-			new_reflection_lights.push_back(Vector3(cos_angle, spot_att, 0));
+			new_reflection_lights.push_back(Vector3(cos_angle, spot_att, soft));
 		}
 		new_light_count++;
 	}

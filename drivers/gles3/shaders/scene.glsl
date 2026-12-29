@@ -242,6 +242,16 @@ void light_compute(vec3 N, vec3 L, vec3 V, vec3 light_color, float roughness, in
 	}
 }
 
+// Makes a falloff factor reach zero smoothly instead of ending on a hard edge.
+#ifdef USE_SOFT_LIGHT_FALLOFF
+#define SOFT_EDGE(v) soft_edge(v)
+float soft_edge(float v) {
+	return v * v * (2.0 - v);
+}
+#else
+#define SOFT_EDGE(v) (v)
+#endif
+
 #ifdef USE_PHYSICAL_LIGHT_ATTENUATION
 float get_omni_attenuation(float distance, float inv_range, float decay) {
 	float nd = distance * inv_range;
@@ -261,7 +271,7 @@ void light_process_omni(int idx, vec3 vertex, vec3 eye_vec, vec3 normal, float r
 	vec3 light_attenuation = vec3(get_omni_attenuation(light_length, omni_lights[idx].light_pos_inv_radius.w, omni_lights[idx].light_direction_attenuation.w));
 #else
 	float normalized_distance = light_length * omni_lights[idx].light_pos_inv_radius.w;
-	vec3 light_attenuation = vec3(pow(max(1.0 - normalized_distance, 0.0), omni_lights[idx].light_direction_attenuation.w));
+	vec3 light_attenuation = vec3(SOFT_EDGE(pow(max(1.0 - normalized_distance, 0.0), omni_lights[idx].light_direction_attenuation.w)));
 #endif
 
 	light_compute(normal, normalize(light_rel_vec), eye_vec, omni_lights[idx].light_color_energy.rgb * light_attenuation, roughness, diffuse, specular);
@@ -275,14 +285,14 @@ void light_process_spot(int idx, vec3 vertex, vec3 eye_vec, vec3 normal, float r
 	vec3 light_attenuation = vec3(get_omni_attenuation(light_length, spot_lights[idx].light_pos_inv_radius.w, spot_lights[idx].light_direction_attenuation.w));
 #else
 	float normalized_distance = light_length * spot_lights[idx].light_pos_inv_radius.w;
-	vec3 light_attenuation = vec3(pow(max(1.0 - normalized_distance, 0.001), spot_lights[idx].light_direction_attenuation.w));
+	vec3 light_attenuation = vec3(SOFT_EDGE(pow(max(1.0 - normalized_distance, 0.001), spot_lights[idx].light_direction_attenuation.w)));
 #endif
 
 	vec3 spot_dir = spot_lights[idx].light_direction_attenuation.xyz;
 	float spot_cutoff = spot_lights[idx].light_params.y;
 	float scos = max(dot(-normalize(light_rel_vec), spot_dir), spot_cutoff);
 	float spot_rim = (1.0 - scos) / (1.0 - spot_cutoff);
-	light_attenuation *= 1.0 - pow(max(spot_rim, 0.001), spot_lights[idx].light_params.x);
+	light_attenuation *= SOFT_EDGE(1.0 - pow(max(spot_rim, 0.001), spot_lights[idx].light_params.x));
 
 	light_compute(normal, normalize(light_rel_vec), eye_vec, spot_lights[idx].light_color_energy.rgb * light_attenuation, roughness, diffuse, specular);
 }
@@ -1711,11 +1721,16 @@ vec3 rtgi_shade_hit(int base, int inst, highp vec3 pos, highp vec3 rd, vec3 fall
 			}
 			vec3 to_light = rel / max(dist, 1e-5);
 			att = pow(max(1.0 - dist / shape.x, 0.0), shape.y);
+			bool soft = rtgi_lights[i * 5 + 4].z > 0.5;
+			if (soft) {
+				att *= att * (2.0 - att);
+			}
 			if (shape.z > 1.5) {
 				vec3 cone = rtgi_lights[i * 5 + 4];
 				float scos = max(dot(-to_light, l), cone.x);
 				float rim = max(1e-4, (1.0 - scos) / (1.0 - cone.x));
-				att *= 1.0 - pow(rim, cone.y);
+				float edge = 1.0 - pow(rim, cone.y);
+				att *= soft ? edge * edge * (2.0 - edge) : edge;
 			}
 			l = to_light;
 		}
@@ -1784,6 +1799,16 @@ in highp float dp_clip;
 
 #endif //ubershader-skip
 
+// Makes a falloff factor reach zero smoothly instead of ending on a hard edge.
+#ifdef USE_SOFT_LIGHT_FALLOFF
+#define SOFT_EDGE(v) soft_edge(v)
+float soft_edge(float v) {
+	return v * v * (2.0 - v);
+}
+#else
+#define SOFT_EDGE(v) (v)
+#endif
+
 #ifdef USE_PHYSICAL_LIGHT_ATTENUATION
 float get_omni_attenuation(float distance, float inv_range, float decay) {
 	float nd = distance * inv_range;
@@ -1809,7 +1834,7 @@ void light_process_omni(int idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 bi
 #ifdef USE_PHYSICAL_LIGHT_ATTENUATION
 		omni_attenuation = get_omni_attenuation(light_length, omni_lights[idx].light_pos_inv_radius.w, omni_lights[idx].light_direction_attenuation.w);
 #else
-		omni_attenuation = pow(1.0 - normalized_distance, omni_lights[idx].light_direction_attenuation.w);
+		omni_attenuation = SOFT_EDGE(pow(1.0 - normalized_distance, omni_lights[idx].light_direction_attenuation.w));
 #endif
 	} else {
 		omni_attenuation = 0.0;
@@ -1877,7 +1902,7 @@ void light_process_spot(int idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 bi
 #ifdef USE_PHYSICAL_LIGHT_ATTENUATION
 		spot_attenuation = get_omni_attenuation(light_length, spot_lights[idx].light_pos_inv_radius.w, spot_lights[idx].light_direction_attenuation.w);
 #else
-		spot_attenuation = pow(1.0 - normalized_distance, spot_lights[idx].light_direction_attenuation.w);
+		spot_attenuation = SOFT_EDGE(pow(1.0 - normalized_distance, spot_lights[idx].light_direction_attenuation.w));
 #endif
 	} else {
 		spot_attenuation = 0.0;
@@ -1886,7 +1911,7 @@ void light_process_spot(int idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 bi
 	float spot_cutoff = spot_lights[idx].light_params.y;
 	float scos = max(dot(-normalize(light_rel_vec), spot_dir), spot_cutoff);
 	float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - spot_cutoff));
-	spot_attenuation *= 1.0 - pow(spot_rim, spot_lights[idx].light_params.x);
+	spot_attenuation *= SOFT_EDGE(1.0 - pow(spot_rim, spot_lights[idx].light_params.x));
 	vec3 light_attenuation = vec3(spot_attenuation);
 
 #if !defined(SHADOWS_DISABLED)

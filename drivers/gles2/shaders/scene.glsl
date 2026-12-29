@@ -206,6 +206,16 @@ uniform highp float light_spot_attenuation;
 uniform highp float light_spot_range;
 uniform highp float light_spot_angle;
 
+// Makes a falloff factor reach zero smoothly instead of ending on a hard edge.
+#ifdef USE_SOFT_LIGHT_FALLOFF
+#define SOFT_EDGE(v) soft_edge(v)
+float soft_edge(float v) {
+	return v * v * (2.0 - v);
+}
+#else
+#define SOFT_EDGE(v) (v)
+#endif
+
 float get_omni_attenuation(float distance, float inv_range, float decay) {
 	float nd = distance * inv_range;
 	nd *= nd;
@@ -558,7 +568,7 @@ VERTEX_SHADER_CODE
 #ifdef USE_PHYSICAL_LIGHT_ATTENUATION
 		float omni_attenuation = get_omni_attenuation(light_length, 1.0 / light_range, light_attenuation);
 #else
-		float omni_attenuation = pow(1.0 - normalized_distance, light_attenuation);
+		float omni_attenuation = SOFT_EDGE(pow(1.0 - normalized_distance, light_attenuation));
 #endif
 
 		light_att = vec3(omni_attenuation);
@@ -580,7 +590,7 @@ VERTEX_SHADER_CODE
 #ifdef USE_PHYSICAL_LIGHT_ATTENUATION
 		float spot_attenuation = get_omni_attenuation(light_length, 1.0 / light_range, light_attenuation);
 #else
-		float spot_attenuation = pow(1.0 - normalized_distance, light_attenuation);
+		float spot_attenuation = SOFT_EDGE(pow(1.0 - normalized_distance, light_attenuation));
 #endif
 
 		vec3 spot_dir = light_direction;
@@ -593,7 +603,7 @@ VERTEX_SHADER_CODE
 			float scos = max(angle, spot_cutoff);
 			float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - spot_cutoff));
 
-			spot_attenuation *= 1.0 - pow(spot_rim, light_spot_attenuation);
+			spot_attenuation *= SOFT_EDGE(1.0 - pow(spot_rim, light_spot_attenuation));
 
 			light_att = vec3(spot_attenuation);
 		} else {
@@ -1239,6 +1249,16 @@ float GTR1(float NdotH, float a) {
 	return (a2 - 1.0) / (M_PI * log(a2) * t);
 }
 
+// Makes a falloff factor reach zero smoothly instead of ending on a hard edge.
+#ifdef USE_SOFT_LIGHT_FALLOFF
+#define SOFT_EDGE(v) soft_edge(v)
+float soft_edge(float v) {
+	return v * v * (2.0 - v);
+}
+#else
+#define SOFT_EDGE(v) (v)
+#endif
+
 #ifdef USE_PHYSICAL_LIGHT_ATTENUATION
 float get_omni_attenuation(float distance, float inv_range, float decay) {
 	float nd = distance * inv_range;
@@ -1883,7 +1903,7 @@ FRAGMENT_SHADER_CODE
 #ifdef USE_PHYSICAL_LIGHT_ATTENUATION
 		float omni_attenuation = get_omni_attenuation(light_length, 1.0 / light_range, light_attenuation);
 #else
-		float omni_attenuation = pow(1.0 - normalized_distance, light_attenuation);
+		float omni_attenuation = SOFT_EDGE(pow(1.0 - normalized_distance, light_attenuation));
 #endif
 
 		light_att = vec3(omni_attenuation);
@@ -2169,7 +2189,7 @@ FRAGMENT_SHADER_CODE
 #ifdef USE_PHYSICAL_LIGHT_ATTENUATION
 		float spot_attenuation = get_omni_attenuation(light_length, 1.0 / light_range, light_attenuation);
 #else
-		float spot_attenuation = pow(1.0 - normalized_distance, light_attenuation);
+		float spot_attenuation = SOFT_EDGE(pow(1.0 - normalized_distance, light_attenuation));
 #endif
 
 		vec3 spot_dir = light_direction;
@@ -2180,7 +2200,7 @@ FRAGMENT_SHADER_CODE
 		if (angle > spot_cutoff) {
 			float scos = max(angle, spot_cutoff);
 			float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - spot_cutoff));
-			spot_attenuation *= 1.0 - pow(spot_rim, light_spot_attenuation);
+			spot_attenuation *= SOFT_EDGE(1.0 - pow(spot_rim, light_spot_attenuation));
 
 			light_att = vec3(spot_attenuation);
 		} else {
