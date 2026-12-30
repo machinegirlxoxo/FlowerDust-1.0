@@ -19,6 +19,7 @@ class FogCard : public GeometryInstance {
 	Color color = Color(0.45, 0.5, 0.55);
 	float density = 0.5;
 	float emissive = 0.0;
+	float light_response = 1.0;
 	float softness = 1.0;
 	float near_fade = 2.0;
 	float noise_scale = 2.0;
@@ -43,6 +44,8 @@ public:
 	float get_density() const { return density; }
 	void set_emissive(float p_value) { emissive = p_value; _set_param("emissive", p_value); }
 	float get_emissive() const { return emissive; }
+	void set_light_response(float p_value) { light_response = p_value; _set_param("light_response", p_value); }
+	float get_light_response() const { return light_response; }
 	void set_softness(float p_value) { softness = p_value; _set_param("softness", p_value); }
 	float get_softness() const { return softness; }
 	void set_near_fade(float p_value) { near_fade = p_value; _set_param("near_fade", p_value); }

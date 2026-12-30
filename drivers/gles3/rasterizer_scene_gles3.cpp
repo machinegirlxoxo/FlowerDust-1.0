@@ -2239,7 +2239,8 @@ void RasterizerSceneGLES3::_render_list(RenderList::Element **p_elements, int p_
 				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_ORIGIN2, p[6]);
 				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_ORIGIN3, p[7]);
 				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_REFLECTION_ROUGHNESS, p[3].z);
-				int light_count = (current_env->rtgi_params.size() - 8) / 5;
+				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_FOG_DENSITY, p[8].x);
+				int light_count = (current_env->rtgi_params.size() - 9) / 5;
 				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_LIGHT_COUNT, light_count);
 				rtgi_frame_index = GLOBAL_GET("rendering/quality/rtgi/temporal_denoise") ? storage->frame.count % 8 : 0;
 				state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_FRAME, float(rtgi_frame_index));
@@ -2260,7 +2261,7 @@ void RasterizerSceneGLES3::_render_list(RenderList::Element **p_elements, int p_
 					state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_PROBE_PX, rt->rtgi_probe_px);
 				}
 				if (light_count > 0) {
-					glUniform3fv(state.scene_shader.get_uniform(SceneShaderGLES3::RTGI_LIGHTS), light_count * 5, &p[8].x);
+					glUniform3fv(state.scene_shader.get_uniform(SceneShaderGLES3::RTGI_LIGHTS), light_count * 5, &p[9].x);
 				}
 			}
 			state.scene_shader.set_uniform(SceneShaderGLES3::RTGI_PROBE_VISIBILITY, rtgi_visibility);
@@ -4379,10 +4380,10 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 		glUniform3fv(glGetUniformLocation(p, "rtgi_origin1"), 1, &v[5].x);
 		glUniform3fv(glGetUniformLocation(p, "rtgi_origin2"), 1, &v[6].x);
 		glUniform3fv(glGetUniformLocation(p, "rtgi_origin3"), 1, &v[7].x);
-		int lights = (env->rtgi_params.size() - 8) / 5;
+		int lights = (env->rtgi_params.size() - 9) / 5;
 		glUniform1i(glGetUniformLocation(p, "rtgi_light_count"), lights);
 		if (lights > 0) {
-			glUniform3fv(glGetUniformLocation(p, "rtgi_lights"), lights * 5, &v[8].x);
+			glUniform3fv(glGetUniformLocation(p, "rtgi_lights"), lights * 5, &v[9].x);
 		}
 	}
 	glActiveTexture(GL_TEXTURE0);

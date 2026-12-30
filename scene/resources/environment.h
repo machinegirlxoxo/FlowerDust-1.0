@@ -127,11 +127,17 @@ private:
 	// Volumetric fog, drawn by the volumetric_fog module.
 public:
 	bool volumetric_fog_enabled = false;
-	void set_volumetric_fog_enabled(bool p_value) { volumetric_fog_enabled = p_value; }
+	void set_volumetric_fog_enabled(bool p_value) {
+		volumetric_fog_enabled = p_value;
+		rtgi_revision++; // RTGI passes the fog on to the scene shader.
+	}
 	bool is_volumetric_fog_enabled() const { return volumetric_fog_enabled; }
 
 	float volumetric_fog_density = 0.04;
-	void set_volumetric_fog_density(float p_value) { volumetric_fog_density = p_value; }
+	void set_volumetric_fog_density(float p_value) {
+		volumetric_fog_density = p_value;
+		rtgi_revision++;
+	}
 	float get_volumetric_fog_density() const { return volumetric_fog_density; }
 
 	Color volumetric_fog_color = Color(0.42, 0.48, 0.53);

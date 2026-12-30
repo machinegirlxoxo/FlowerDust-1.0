@@ -4,11 +4,12 @@
 
 static const char *FOG_CARD_SHADER = R"(
 shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
+render_mode blend_mix, depth_draw_never, cull_disabled, ambient_light_disabled, specular_disabled;
 
 uniform vec4 color : hint_color;
 uniform float density;
 uniform float emissive;
+uniform float light_response;
 uniform float softness;
 uniform float near_fade;
 uniform float noise_scale;
@@ -85,8 +86,18 @@ void fragment() {
 	float near = clamp(-VERTEX.z / max(near_fade, 0.001), 0.0, 1.0);
 	float facing = smoothstep(0.0, 0.3, abs(dot(normalize(NORMAL), normalize(VIEW))));
 
-	ALBEDO = color.rgb * (shade + emissive);
+	// The base color does not depend on scene lights. Lamps add to it below.
+	ALBEDO = color.rgb;
+	EMISSION = color.rgb * (shade + emissive);
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.0;
 	ALPHA = clamp(n * edge.x * edge.y * soft * near * facing * density, 0.0, 1.0);
+}
+
+void light() {
+	// Fog scatters light, so it is lit from both sides.
+	float wrap = 0.35 + 0.65 * abs(dot(NORMAL, LIGHT));
+	DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * ATTENUATION * wrap * light_response / 3.14159;
 }
 )";
 
@@ -125,6 +136,7 @@ void FogCard::_bind_methods() {
 	BIND_CARD_PROPERTY(Variant::COLOR, color, PROPERTY_HINT_NONE, "");
 	BIND_CARD_PROPERTY(Variant::REAL, density, PROPERTY_HINT_RANGE, "0,2,0.01");
 	BIND_CARD_PROPERTY(Variant::REAL, emissive, PROPERTY_HINT_RANGE, "0,4,0.01,or_greater");
+	BIND_CARD_PROPERTY(Variant::REAL, light_response, PROPERTY_HINT_RANGE, "0,4,0.01,or_greater");
 	BIND_CARD_PROPERTY(Variant::REAL, softness, PROPERTY_HINT_RANGE, "0.01,8,0.01,or_greater");
 	BIND_CARD_PROPERTY(Variant::REAL, near_fade, PROPERTY_HINT_RANGE, "0.01,10,0.01,or_greater");
 	BIND_CARD_PROPERTY(Variant::REAL, noise_scale, PROPERTY_HINT_RANGE, "0.1,8,0.1");
@@ -155,6 +167,7 @@ FogCard::FogCard() {
 	set_color(color);
 	set_density(density);
 	set_emissive(emissive);
+	set_light_response(light_response);
 	set_softness(softness);
 	set_near_fade(near_fade);
 	set_noise_scale(noise_scale);
