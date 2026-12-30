@@ -2120,8 +2120,10 @@ void ProjectManager::_run_project_confirm() {
 
 		args.push_back("--path");
 		args.push_back(path);
-		args.push_back("--opengl-version");
-		args.push_back(opengl_version);
+		if (!opengl_version.empty()) {
+			args.push_back("--opengl-version");
+			args.push_back(opengl_version);
+		}
 
 		if (OS::get_singleton()->is_disable_crash_handler()) {
 			args.push_back("--disable-crash-handler");
@@ -2723,16 +2725,18 @@ ProjectManager::ProjectManager() {
 	gui_base->add_child(multi_run_ask);
 
 	run_project_dialog = memnew(ConfirmationDialog);
-	run_project_dialog->set_text(TTR("Choose the renderer for this launch."));
 	run_project_dialog->get_ok()->set_text(TTR("Run"));
 	run_project_dialog->get_ok()->connect("pressed", this, "_run_project_confirm");
 	gui_base->add_child(run_project_dialog);
 
 	run_project_renderer = memnew(OptionButton);
+	// Default to the project's own setting, so a plain "Run" doesn't override its video driver.
+	run_project_renderer->add_item(TTR("Project Default"));
+	run_project_renderer->set_item_metadata(0, "");
 	const String os_name = OS::get_singleton()->get_name();
 	if (os_name == "Windows" || os_name == "X11") {
 		run_project_renderer->add_item(TTR("OpenGL 4.3 (GLES3; falls back to 3.3)"));
-		run_project_renderer->set_item_metadata(0, "4.3");
+		run_project_renderer->set_item_metadata(run_project_renderer->get_item_count() - 1, "4.3");
 	}
 	run_project_renderer->add_item(TTR("OpenGL 3.3 (GLES3)"));
 	run_project_renderer->set_item_metadata(run_project_renderer->get_item_count() - 1, "3.3");
@@ -2740,6 +2744,9 @@ ProjectManager::ProjectManager() {
 	run_project_renderer->set_item_metadata(run_project_renderer->get_item_count() - 1, "2.0");
 	VBoxContainer *run_project_vb = memnew(VBoxContainer);
 	run_project_dialog->add_child(run_project_vb);
+	Label *run_project_label = memnew(Label);
+	run_project_label->set_text(TTR("Choose the renderer for this launch."));
+	run_project_vb->add_child(run_project_label);
 	run_project_vb->add_child(run_project_renderer);
 
 	multi_scan_ask = memnew(ConfirmationDialog);

@@ -1547,8 +1547,9 @@ vec4 rtgi_sample_cascade(int cascade, highp vec3 origin, highp float spacing, hi
 			w *= max(cheb * cheb * cheb, 0.0001);
 		}
 		w = max(w, 0.000001);
-if (w < 0.2) w *= w * w * 25.0;
-w *= tri_weight + 0.001;
+		if (w < 0.2)
+			w *= w * w * 25.0;
+		w *= tri_weight + 0.001;
 		vec3 light = sqrt(max(rtgi_fetch(irr_corner, irr_uv), vec3(0.0))) * w;
 		vec2 open = vec2(rtgi_fetch_sky(irr_corner, irr_uv), rtgi_fetch_sky(irr_corner, sky_uv)) * w;
 		sum += light;
@@ -2555,41 +2556,41 @@ FRAGMENT_SHADER_CODE
 			gi = rtgi_irradiance(world_pos, world_normal, world_eye, view_dist);
 			sky_seen = rtgi_sky_seen; // Ray hits shaded below overwrite it.
 			float near = rtgi_fade(view_dist, 0.0, 0.5) * gi.a;
-vec3 delta = vec3(0.0);
-if (near > 0.001) {
-vec3 t = normalize(cross(abs(world_normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), world_normal));
-vec3 bt = cross(world_normal, t);
-highp vec3 ro = world_pos + world_normal * 0.01;
-float reach = rtgi_spacing * 1.73;
-float q = float((int(gl_FragCoord.x) % 2) * 2 + int(gl_FragCoord.y) % 2);
-float a0 = q * 1.5708 + rtgi_frame * 0.19635;
-vec3 acc = vec3(0.0);
-for (int k = 0; k < 4; k++) {
-float r = sqrt((float(k) + (q + 0.5) * 0.25) * 0.25);
-float an = a0 + float(k) * 2.39996;
-vec3 rd = (t * cos(an) + bt * sin(an)) * r + world_normal * sqrt(1.0 - r * r);
-highp float ht;
-int inst;
-vec3 on_screen;
-if (rtgi_screen_trace(ro, rd, reach, on_screen, ht)) {
-acc += mix(on_screen, gi.rgb, smoothstep(0.5, 1.0, ht / reach));
-continue;
-}
-int hit = rtgi_closest(ro, rd, ht, inst);
-if (hit >= 0 && ht < reach) {
-acc += mix(rtgi_shade_hit(hit, inst, ro + rd * ht, rd, ambient_light), gi.rgb, smoothstep(0.5, 1.0, ht / reach));
-} else {
-acc += gi.rgb;
-}
-}
-delta = (acc * 0.25 - gi.rgb) * near;
-}
-vec2 side = 1.0 - 2.0 * mod(floor(gl_FragCoord.xy), 2.0);
-delta += 0.5 * side.x * dFdx(delta);
-delta += 0.5 * side.y * dFdy(delta);
-gi.rgb += delta;
-vec4 probes = rtgi_screen_probes(world_pos, world_normal);
-gi.rgb = probes.rgb + gi.rgb * (1.0 - probes.a);
+			vec3 delta = vec3(0.0);
+			if (near > 0.001) {
+				vec3 t = normalize(cross(abs(world_normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), world_normal));
+				vec3 bt = cross(world_normal, t);
+				highp vec3 ro = world_pos + world_normal * 0.01;
+				float reach = rtgi_spacing * 1.73;
+				float q = float((int(gl_FragCoord.x) % 2) * 2 + int(gl_FragCoord.y) % 2);
+				float a0 = q * 1.5708 + rtgi_frame * 0.19635;
+				vec3 acc = vec3(0.0);
+				for (int k = 0; k < 4; k++) {
+					float r = sqrt((float(k) + (q + 0.5) * 0.25) * 0.25);
+					float an = a0 + float(k) * 2.39996;
+					vec3 rd = (t * cos(an) + bt * sin(an)) * r + world_normal * sqrt(1.0 - r * r);
+					highp float ht;
+					int inst;
+					vec3 on_screen;
+					if (rtgi_screen_trace(ro, rd, reach, on_screen, ht)) {
+						acc += mix(on_screen, gi.rgb, smoothstep(0.5, 1.0, ht / reach));
+						continue;
+					}
+					int hit = rtgi_closest(ro, rd, ht, inst);
+					if (hit >= 0 && ht < reach) {
+						acc += mix(rtgi_shade_hit(hit, inst, ro + rd * ht, rd, ambient_light), gi.rgb, smoothstep(0.5, 1.0, ht / reach));
+					} else {
+						acc += gi.rgb;
+					}
+				}
+				delta = (acc * 0.25 - gi.rgb) * near;
+			}
+			vec2 side = 1.0 - 2.0 * mod(floor(gl_FragCoord.xy), 2.0);
+			delta += 0.5 * side.x * dFdx(delta);
+			delta += 0.5 * side.y * dFdy(delta);
+			gi.rgb += delta;
+			vec4 probes = rtgi_screen_probes(world_pos, world_normal);
+			gi.rgb = probes.rgb + gi.rgb * (1.0 - probes.a);
 		}
 		// Sky visibility comes from the probes. Without them, trace for it.
 		float ray_open = gi.a < 0.999 ? rtgi_sky_rays(world_pos, world_normal) : 0.0;

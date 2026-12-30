@@ -286,11 +286,11 @@ public:
 	void set_ssr_rough(bool p_enable);
 	bool is_ssr_rough() const;
 
-#define RTGI_PARAM(m_type, m_name) \
-	void set_rtgi_##m_name(m_type p_value) {   \
-		rtgi_##m_name = p_value;               \
-		rtgi_revision++;                       \
-	}                                          \
+#define RTGI_PARAM(m_type, m_name)           \
+	void set_rtgi_##m_name(m_type p_value) { \
+		rtgi_##m_name = p_value;             \
+		rtgi_revision++;                     \
+	}                                        \
 	m_type get_rtgi_##m_name() const { return rtgi_##m_name; }
 
 	void set_rtgi_enabled(bool p_enable);

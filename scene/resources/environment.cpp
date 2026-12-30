@@ -987,9 +987,9 @@ void Environment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::REAL, "ss_reflections_depth_tolerance", PROPERTY_HINT_RANGE, "0.1,128,0.1"), "set_ssr_depth_tolerance", "get_ssr_depth_tolerance");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "ss_reflections_roughness"), "set_ssr_rough", "is_ssr_rough");
 
-#define RTGI_BIND(m_type, m_name, m_hint, m_range)                                                          \
-	ClassDB::bind_method(D_METHOD("set_rtgi_" #m_name, "value"), &Environment::set_rtgi_##m_name);          \
-	ClassDB::bind_method(D_METHOD("get_rtgi_" #m_name), &Environment::get_rtgi_##m_name);                   \
+#define RTGI_BIND(m_type, m_name, m_hint, m_range)                                                 \
+	ClassDB::bind_method(D_METHOD("set_rtgi_" #m_name, "value"), &Environment::set_rtgi_##m_name); \
+	ClassDB::bind_method(D_METHOD("get_rtgi_" #m_name), &Environment::get_rtgi_##m_name);          \
 	ADD_PROPERTY(PropertyInfo(Variant::m_type, "rtgi_" #m_name, m_hint, m_range), "set_rtgi_" #m_name, "get_rtgi_" #m_name);
 
 	ADD_GROUP("Ray Traced GI", "rtgi_");

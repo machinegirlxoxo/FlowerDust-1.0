@@ -1,3 +1,33 @@
+/**************************************************************************/
+/*  gl_compute.cpp                                                        */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
 #include "gl_compute.h"
 
 #include "core/os/os.h"
@@ -22,6 +52,12 @@ bool GLCompute::_can_use() const {
 
 bool GLCompute::is_supported() const {
 	return _can_use();
+}
+
+// Discards errors left over from earlier GL calls, so they aren't blamed on ours.
+static void _clear_gl_errors() {
+	for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {
+	}
 }
 
 void GLCompute::_free_program() {
@@ -132,6 +168,7 @@ Error GLCompute::set_uniform(const String &p_name, const Variant &p_value) {
 	GLint loc = glGetUniformLocation(program, name.get_data());
 	ERR_FAIL_COND_V_MSG(loc < 0, ERR_DOES_NOT_EXIST, "No active uniform named '" + p_name + "'.");
 
+	_clear_gl_errors();
 	switch (p_value.get_type()) {
 		case Variant::BOOL:
 		case Variant::INT: {
@@ -156,6 +193,8 @@ Error GLCompute::set_uniform(const String &p_name, const Variant &p_value) {
 			ERR_FAIL_V_MSG(ERR_INVALID_PARAMETER, "Uniform type not supported.");
 		}
 	}
+	// GL ignores a value whose type doesn't match the uniform's declaration.
+	ERR_FAIL_COND_V_MSG(glGetError() != GL_NO_ERROR, ERR_INVALID_PARAMETER, "Value type does not match uniform '" + p_name + "'.");
 	return OK;
 }
 
@@ -233,6 +272,7 @@ Error GLCompute::dispatch(int p_x, int p_y, int p_z) {
 	glGetIntegerv(GL_CURRENT_PROGRAM, &previous_program);
 	glGetIntegerv(GL_SHADER_STORAGE_BUFFER_BINDING, &previous_storage_buffer);
 
+	_clear_gl_errors();
 	for (const ImageDispatch &image : dispatch_images) {
 		glBindImageTexture(image.binding, image.texture, 0, GL_FALSE, 0, GL_READ_WRITE, image.format);
 	}

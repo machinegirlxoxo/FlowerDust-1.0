@@ -43,11 +43,6 @@ void main() {
 // This must be less than or equal to the MAX_MIP_LEVEL defined in SSAO.cpp
 #define MAX_MIP_LEVEL (4)
 
-// This is the number of turns around the circle that the spiral pattern makes.  This should be prime to prevent
-// taps from lining up.  This particular choice was tuned for NUM_SAMPLES == 9
-
-/* clang-format on */
-
 uniform sampler2D source_depth; //texunit:0
 uniform highp usampler2D source_depth_mipmaps; //texunit:1
 uniform sampler2D source_normal; //texunit:2
@@ -68,6 +63,8 @@ uniform float bias;
 uniform float proj_scale;
 
 layout(location = 0) out float visibility;
+
+/* clang-format on */
 
 uniform vec4 proj_info;
 
