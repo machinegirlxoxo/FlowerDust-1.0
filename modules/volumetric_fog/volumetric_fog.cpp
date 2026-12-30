@@ -477,7 +477,7 @@ VolumetricFogRenderer::VolumetricFogRenderer() {
 	shader->set_code(VOLUMETRIC_FOG_SHADER);
 	material.instance();
 	material->set_shader(shader);
-	material->set_render_priority(Material::RENDER_PRIORITY_MAX);
+	material->set_render_priority(Material::RENDER_PRIORITY_MAX - 1); // Fog cards draw over it.
 
 	Ref<QuadMesh> mesh;
 	mesh.instance();
