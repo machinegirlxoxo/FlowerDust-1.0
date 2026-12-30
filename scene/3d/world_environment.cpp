@@ -32,6 +32,17 @@
 #include "scene/main/viewport.h"
 
 void WorldEnvironment::_notification(int p_what) {
+	if (p_what == Spatial::NOTIFICATION_ENTER_TREE && ClassDB::class_exists("VolumetricFogRenderer")) {
+		// The meta is set right away, unlike tree groups, which a node only
+		// joins once its deferred add_child has run.
+		Viewport *viewport = get_viewport();
+		if (!viewport->has_meta("_volumetric_fog") || !ObjectDB::get_instance(ObjectID(uint64_t(viewport->get_meta("_volumetric_fog"))))) {
+			Node *renderer = Object::cast_to<Node>(ClassDB::instance("VolumetricFogRenderer"));
+			viewport->set_meta("_volumetric_fog", renderer->get_instance_id());
+			viewport->call_deferred("add_child", renderer);
+		}
+	}
+
 	if (p_what == Spatial::NOTIFICATION_ENTER_WORLD || p_what == Spatial::NOTIFICATION_ENTER_TREE) {
 		if (environment.is_valid()) {
 			if (get_viewport()->find_world()->get_environment().is_valid()) {

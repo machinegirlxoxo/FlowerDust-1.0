@@ -124,6 +124,65 @@ private:
 	bool ssr_roughness;
 
 	bool rtgi_enabled = false;
+	// Volumetric fog, drawn by the volumetric_fog module.
+public:
+	bool volumetric_fog_enabled = false;
+	void set_volumetric_fog_enabled(bool p_value) { volumetric_fog_enabled = p_value; }
+	bool is_volumetric_fog_enabled() const { return volumetric_fog_enabled; }
+
+	float volumetric_fog_density = 0.04;
+	void set_volumetric_fog_density(float p_value) { volumetric_fog_density = p_value; }
+	float get_volumetric_fog_density() const { return volumetric_fog_density; }
+
+	Color volumetric_fog_color = Color(0.42, 0.48, 0.53);
+	void set_volumetric_fog_color(const Color &p_value) { volumetric_fog_color = p_value; }
+	Color get_volumetric_fog_color() const { return volumetric_fog_color; }
+
+	Color volumetric_fog_sky_color = Color(0.34, 0.41, 0.49);
+	void set_volumetric_fog_sky_color(const Color &p_value) { volumetric_fog_sky_color = p_value; }
+	Color get_volumetric_fog_sky_color() const { return volumetric_fog_sky_color; }
+
+	float volumetric_fog_base_height = 0.0;
+	void set_volumetric_fog_base_height(float p_value) { volumetric_fog_base_height = p_value; }
+	float get_volumetric_fog_base_height() const { return volumetric_fog_base_height; }
+
+	float volumetric_fog_height_falloff = 0.12;
+	void set_volumetric_fog_height_falloff(float p_value) { volumetric_fog_height_falloff = p_value; }
+	float get_volumetric_fog_height_falloff() const { return volumetric_fog_height_falloff; }
+
+	float volumetric_fog_max_distance = 120.0;
+	void set_volumetric_fog_max_distance(float p_value) { volumetric_fog_max_distance = p_value; }
+	float get_volumetric_fog_max_distance() const { return volumetric_fog_max_distance; }
+
+	float volumetric_fog_wisp_amount = 0.6;
+	void set_volumetric_fog_wisp_amount(float p_value) { volumetric_fog_wisp_amount = p_value; }
+	float get_volumetric_fog_wisp_amount() const { return volumetric_fog_wisp_amount; }
+
+	float volumetric_fog_wisp_scale = 4.0;
+	void set_volumetric_fog_wisp_scale(float p_value) { volumetric_fog_wisp_scale = p_value; }
+	float get_volumetric_fog_wisp_scale() const { return volumetric_fog_wisp_scale; }
+
+	float volumetric_fog_wisp_height = 1.5;
+	void set_volumetric_fog_wisp_height(float p_value) { volumetric_fog_wisp_height = p_value; }
+	float get_volumetric_fog_wisp_height() const { return volumetric_fog_wisp_height; }
+
+	Vector3 volumetric_fog_wind = Vector3(0.6, 0, 0.2);
+	void set_volumetric_fog_wind(const Vector3 &p_value) { volumetric_fog_wind = p_value; }
+	Vector3 get_volumetric_fog_wind() const { return volumetric_fog_wind; }
+
+	float volumetric_fog_light_scatter = 2.0;
+	void set_volumetric_fog_light_scatter(float p_value) { volumetric_fog_light_scatter = p_value; }
+	float get_volumetric_fog_light_scatter() const { return volumetric_fog_light_scatter; }
+
+	int volumetric_fog_steps = 64;
+	void set_volumetric_fog_steps(int p_value) { volumetric_fog_steps = p_value; }
+	int get_volumetric_fog_steps() const { return volumetric_fog_steps; }
+
+	float volumetric_fog_interior_cell_size = 0.5;
+	void set_volumetric_fog_interior_cell_size(float p_value) { volumetric_fog_interior_cell_size = p_value; }
+	float get_volumetric_fog_interior_cell_size() const { return volumetric_fog_interior_cell_size; }
+
+private:
 	float rtgi_full_distance = 10.0;
 	float rtgi_max_distance = 40.0;
 	float rtgi_probe_spacing = 1.0;

@@ -822,6 +822,51 @@ float Environment::get_fog_height_curve() const {
 }
 
 void Environment::_bind_methods() {
+	ADD_GROUP("Volumetric Fog", "volumetric_fog_");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_enabled", "value"), &Environment::set_volumetric_fog_enabled);
+	ClassDB::bind_method(D_METHOD("is_volumetric_fog_enabled"), &Environment::is_volumetric_fog_enabled);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "volumetric_fog_enabled"), "set_volumetric_fog_enabled", "is_volumetric_fog_enabled");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_density", "value"), &Environment::set_volumetric_fog_density);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_density"), &Environment::get_volumetric_fog_density);
+	ADD_PROPERTY(PropertyInfo(Variant::REAL, "volumetric_fog_density", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater"), "set_volumetric_fog_density", "get_volumetric_fog_density");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_color", "value"), &Environment::set_volumetric_fog_color);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_color"), &Environment::get_volumetric_fog_color);
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "volumetric_fog_color"), "set_volumetric_fog_color", "get_volumetric_fog_color");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_sky_color", "value"), &Environment::set_volumetric_fog_sky_color);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_sky_color"), &Environment::get_volumetric_fog_sky_color);
+	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "volumetric_fog_sky_color"), "set_volumetric_fog_sky_color", "get_volumetric_fog_sky_color");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_base_height", "value"), &Environment::set_volumetric_fog_base_height);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_base_height"), &Environment::get_volumetric_fog_base_height);
+	ADD_PROPERTY(PropertyInfo(Variant::REAL, "volumetric_fog_base_height"), "set_volumetric_fog_base_height", "get_volumetric_fog_base_height");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_height_falloff", "value"), &Environment::set_volumetric_fog_height_falloff);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_height_falloff"), &Environment::get_volumetric_fog_height_falloff);
+	ADD_PROPERTY(PropertyInfo(Variant::REAL, "volumetric_fog_height_falloff", PROPERTY_HINT_RANGE, "0,2,0.001,or_greater"), "set_volumetric_fog_height_falloff", "get_volumetric_fog_height_falloff");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_max_distance", "value"), &Environment::set_volumetric_fog_max_distance);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_max_distance"), &Environment::get_volumetric_fog_max_distance);
+	ADD_PROPERTY(PropertyInfo(Variant::REAL, "volumetric_fog_max_distance"), "set_volumetric_fog_max_distance", "get_volumetric_fog_max_distance");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_wisp_amount", "value"), &Environment::set_volumetric_fog_wisp_amount);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_wisp_amount"), &Environment::get_volumetric_fog_wisp_amount);
+	ADD_PROPERTY(PropertyInfo(Variant::REAL, "volumetric_fog_wisp_amount", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_volumetric_fog_wisp_amount", "get_volumetric_fog_wisp_amount");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_wisp_scale", "value"), &Environment::set_volumetric_fog_wisp_scale);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_wisp_scale"), &Environment::get_volumetric_fog_wisp_scale);
+	ADD_PROPERTY(PropertyInfo(Variant::REAL, "volumetric_fog_wisp_scale"), "set_volumetric_fog_wisp_scale", "get_volumetric_fog_wisp_scale");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_wisp_height", "value"), &Environment::set_volumetric_fog_wisp_height);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_wisp_height"), &Environment::get_volumetric_fog_wisp_height);
+	ADD_PROPERTY(PropertyInfo(Variant::REAL, "volumetric_fog_wisp_height"), "set_volumetric_fog_wisp_height", "get_volumetric_fog_wisp_height");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_wind", "value"), &Environment::set_volumetric_fog_wind);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_wind"), &Environment::get_volumetric_fog_wind);
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "volumetric_fog_wind"), "set_volumetric_fog_wind", "get_volumetric_fog_wind");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_light_scatter", "value"), &Environment::set_volumetric_fog_light_scatter);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_light_scatter"), &Environment::get_volumetric_fog_light_scatter);
+	ADD_PROPERTY(PropertyInfo(Variant::REAL, "volumetric_fog_light_scatter"), "set_volumetric_fog_light_scatter", "get_volumetric_fog_light_scatter");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_steps", "value"), &Environment::set_volumetric_fog_steps);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_steps"), &Environment::get_volumetric_fog_steps);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "volumetric_fog_steps", PROPERTY_HINT_RANGE, "8,128,1"), "set_volumetric_fog_steps", "get_volumetric_fog_steps");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_interior_cell_size", "value"), &Environment::set_volumetric_fog_interior_cell_size);
+	ClassDB::bind_method(D_METHOD("get_volumetric_fog_interior_cell_size"), &Environment::get_volumetric_fog_interior_cell_size);
+	ADD_PROPERTY(PropertyInfo(Variant::REAL, "volumetric_fog_interior_cell_size", PROPERTY_HINT_RANGE, "0.1,4,0.05"), "set_volumetric_fog_interior_cell_size", "get_volumetric_fog_interior_cell_size");
+	ADD_GROUP("", "");
+
 	ClassDB::bind_method(D_METHOD("set_background", "mode"), &Environment::set_background);
 	ClassDB::bind_method(D_METHOD("set_sky", "sky"), &Environment::set_sky);
 	ClassDB::bind_method(D_METHOD("set_sky_custom_fov", "scale"), &Environment::set_sky_custom_fov);
