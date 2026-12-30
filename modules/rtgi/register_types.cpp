@@ -48,6 +48,7 @@ void register_rtgi_types() {
 	GLOBAL_DEF("rendering/quality/rtgi/cache_full_detail_distance", 16.0);
 	GLOBAL_DEF("rendering/quality/rtgi/surface_cache_texels", 1 << 18);
 	GLOBAL_DEF("rendering/quality/rtgi/proxy_object_size", 0.1);
+	GLOBAL_DEF("rendering/quality/rtgi/compute_shaders", true);
 	rtgi_manager = memnew(RTGIManager);
 	rtgi_manager->start();
 #ifdef TOOLS_ENABLED

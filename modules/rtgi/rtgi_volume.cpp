@@ -988,6 +988,7 @@ void RTGIVolume::_free_resources() {
 	vs->free(shader_cache);
 	vs->free(tex_lights);
 	vs->free(tex_scene);
+	compute.clear();
 	instances.clear();
 	blas_cache.clear();
 	tile_cache.clear();
@@ -1237,6 +1238,7 @@ void RTGIVolume::update(Camera *p_camera, RID p_root_viewport) {
 	}
 	vs->material_set_param(mat_trace, "cache", vs->viewport_get_texture(vp_cache));
 	vs->material_set_param(mat_trace, "cache_generation", use_cache ? float(cache_generation) : 0.0f);
+	int cache_phase = -1;
 	if (use_cache) {
 		// Small scenes refresh the whole cache each time, larger ones a slice.
 		int slices = (cache_texels + CACHE_PER_UPDATE - 1) / CACHE_PER_UPDATE;
@@ -1244,7 +1246,8 @@ void RTGIVolume::update(Camera *p_camera, RID p_root_viewport) {
 		vs->material_set_param(mat_cache, "owner_start", cache_owner_start);
 		vs->material_set_param(mat_cache, "texel_count", cache_texels);
 		vs->material_set_param(mat_cache, "slices", slices);
-		vs->material_set_param(mat_cache, "phase", cache_fill ? -1 : int(cache_updates++ % slices));
+		cache_phase = cache_fill ? -1 : int(cache_updates++ % slices);
+		vs->material_set_param(mat_cache, "phase", cache_phase);
 		cache_fill = false;
 	}
 	vs->material_set_param(mat_blend[next], "origin_prev", origin_prev);
@@ -1252,17 +1255,55 @@ void RTGIVolume::update(Camera *p_camera, RID p_root_viewport) {
 	vs->material_set_param(mat_blend[next], "blend", blend);
 	vs->material_set_param(mat_blend[next], "max_distance", float(cascade_spacing * Math::sqrt(3.0) * 1.5));
 
-	// Child viewports draw before their parents: trace first, then blend,
-	// and all of it before the main viewport.
-	vs->viewport_set_parent_viewport(vp_blend[0], p_root_viewport);
-	vs->viewport_set_parent_viewport(vp_blend[1], p_root_viewport);
-	vs->viewport_set_parent_viewport(vp_trace, vp_blend[next]);
-	vs->viewport_set_update_mode(vp_trace, VS::VIEWPORT_UPDATE_ONCE);
-	if (use_cache) {
-		vs->viewport_set_parent_viewport(vp_cache, vp_trace);
-		vs->viewport_set_update_mode(vp_cache, VS::VIEWPORT_UPDATE_ONCE);
+	RTGICompute::Update pass;
+	pass.scene = tex_scene;
+	pass.lights = tex_lights;
+	pass.cache = vs->viewport_get_texture(vp_cache);
+	pass.rays = ray_tex;
+	pass.prev_atlas = prev_tex;
+	pass.next_atlas = vs->viewport_get_texture(vp_blend[next]);
+	pass.spacing0 = spacing0;
+	pass.nx = NX;
+	pass.ny = NY;
+	pass.nz = NZ;
+	pass.cascade = c;
+	pass.cascade_count = cascade_count;
+	pass.ray_count = cascade_rays;
+	pass.ray_rotation = rot;
+	pass.origin_new = origin_new;
+	pass.origin_prev = origin_prev;
+	pass.cam_pos = camera.origin;
+	for (int i = 0; i < MAX_CASCADES; i++) {
+		pass.origins[i] = cascades[i].origin;
 	}
-	vs->viewport_set_update_mode(vp_blend[next], VS::VIEWPORT_UPDATE_ONCE);
+	pass.range_max = max_distance;
+	pass.max_distance = float(cascade_spacing * Math::sqrt(3.0) * 1.5);
+	pass.blend = blend;
+	pass.light_count = light_count;
+	pass.sky = Vector3(sky.r, sky.g, sky.b);
+	pass.bounce = env->get_rtgi_bounce();
+	pass.normal_bias = env->get_rtgi_normal_bias();
+	pass.probe_visibility = RTGIQuality::get().visibility_rays && env->get_rtgi_probe_visibility_rays();
+	pass.cache_texels = use_cache ? cache_texels : 0;
+	pass.cache_generation = cache_generation;
+	pass.cache_owner_start = cache_owner_start;
+	pass.cache_phase = cache_phase;
+	pass.cache_per_update = CACHE_PER_UPDATE;
+
+	// Without OpenGL 4.3, viewports draw the same passes.
+	if (!compute.update(pass)) {
+		// Child viewports draw before their parents: trace first, then blend,
+		// and all of it before the main viewport.
+		vs->viewport_set_parent_viewport(vp_blend[0], p_root_viewport);
+		vs->viewport_set_parent_viewport(vp_blend[1], p_root_viewport);
+		vs->viewport_set_parent_viewport(vp_trace, vp_blend[next]);
+		vs->viewport_set_update_mode(vp_trace, VS::VIEWPORT_UPDATE_ONCE);
+		if (use_cache) {
+			vs->viewport_set_parent_viewport(vp_cache, vp_trace);
+			vs->viewport_set_update_mode(vp_cache, VS::VIEWPORT_UPDATE_ONCE);
+		}
+		vs->viewport_set_update_mode(vp_blend[next], VS::VIEWPORT_UPDATE_ONCE);
+	}
 
 	cascade.origin = origin_new;
 	cascade.valid = true;

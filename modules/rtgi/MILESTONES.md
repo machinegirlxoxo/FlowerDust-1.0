@@ -127,3 +127,20 @@ override them, and never switch on something the Environment has off.
 Demo room, 640x360, llvmpipe, optimized build, one run each. The Environment's
 64 rays per probe applied, so High did not reach 256. Real graphics cards will
 behave differently. GLES2 has no ray traced GI at any preset.
+
+## Compute shader probe updates
+
+With an OpenGL 4.3 context, the surface cache, ray trace and blend passes run as
+compute shaders (`rendering/quality/rtgi/compute_shaders`, on by default).
+Otherwise viewports draw them as before. Run with `--verbose` to see which.
+
+Test room with a moving camera, 64x36 window so that the probe passes dominate,
+llvmpipe, one run each. Not measured on a real GPU.
+
+| Rays per probe | Viewports, ms per frame | Compute, ms per frame |
+|---|---|---|
+| 64 | 91 | 81 |
+| 256 | 160 | 120 |
+
+At 640x360 the two images differ by at most 3 levels out of 255. Screen space
+work (screen probes, temporal filter, shading) is unchanged.

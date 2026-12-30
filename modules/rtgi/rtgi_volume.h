@@ -32,6 +32,7 @@
 #define RTGI_VOLUME_H
 
 #include "core/map.h"
+#include "rtgi_compute.h"
 #include "scene/3d/camera.h"
 #include "scene/3d/light.h"
 #include "scene/3d/mesh_instance.h"
@@ -139,6 +140,7 @@ private:
 	uint64_t cache_updates;
 	bool cache_fill;
 	bool resources_ready;
+	RTGICompute compute;
 
 	// Sizes the resources were made for.
 	int max_rays;
