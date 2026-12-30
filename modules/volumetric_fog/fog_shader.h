@@ -25,6 +25,7 @@ uniform float wisp_height;
 uniform vec3 wind;
 uniform float light_scatter;
 uniform int steps;
+uniform float cover;
 
 void vertex() {
 	POSITION = vec4(VERTEX.xy, 0.0, 1.0);
@@ -129,7 +130,17 @@ void fragment() {
 		}
 	}
 	float alpha = 1.0 - transmittance;
-	ALBEDO = scattered / max(alpha, 0.0001);
+	if (alpha <= 0.0001) {
+		discard;
+	}
+	vec3 fog = scattered / alpha;
+	// Where there is fog, nothing behind it may look darker than the fog, so
+	// dark shapes do not cut through it even when it is thin. This adds light
+	// to the dark pixels and keeps the normal blend for the rest.
+	vec3 behind = textureLod(SCREEN_TEXTURE, SCREEN_UV, 0.0).rgb;
+	vec3 lift = max(fog - behind, vec3(0.0)) * clamp(alpha * cover, 0.0, 1.0);
+	alpha = max(alpha, 0.001);
+	ALBEDO = fog + lift * (1.0 - alpha) / alpha;
 	ALPHA = alpha;
 }
 )";

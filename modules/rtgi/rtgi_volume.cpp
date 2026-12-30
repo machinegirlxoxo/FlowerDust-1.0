@@ -1020,8 +1020,6 @@ void RTGIVolume::_send_environment() {
 	for (int i = 0; i < MAX_CASCADES; i++) {
 		params.push_back(cascades[i].origin);
 	}
-	// Lets surfaces seen through volumetric fog ease off RTGI's darkening.
-	params.push_back(Vector3(env->is_volumetric_fog_enabled() ? env->get_volumetric_fog_density() : 0.0f, 0, 0));
 	for (int i = 0; i < reflection_lights.size(); i++) {
 		params.push_back(reflection_lights[i]);
 	}

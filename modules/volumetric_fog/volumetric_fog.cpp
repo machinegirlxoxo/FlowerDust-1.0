@@ -382,8 +382,8 @@ void VolumetricFogRenderer::_update() {
 	if (settings.is_null()) {
 		settings.instance();
 	}
-	static const char *names[] = { "density", "color", "sky_color", "base_height", "height_falloff", "max_distance", "wisp_amount", "wisp_scale", "wisp_height", "wind", "light_scatter", "steps" };
-	for (int i = 0; i < 12; i++) {
+	static const char *names[] = { "density", "color", "sky_color", "base_height", "height_falloff", "max_distance", "wisp_amount", "wisp_scale", "wisp_height", "wind", "light_scatter", "steps", "cover" };
+	for (int i = 0; i < 13; i++) {
 		const String name = names[i];
 		const StringName uniform = name == "color" ? "fog_color" : name;
 		material->set_shader_param(uniform, settings->get("volumetric_fog_" + name));

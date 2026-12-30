@@ -1460,7 +1460,6 @@ float rtgi_light_visibility(vec3 pos, vec3 normal, vec3 to_light, float dist) {
 }
 
 uniform bool rtgi_enabled;
-uniform float rtgi_fog_density;
 uniform mediump sampler2D rtgi_probes; // texunit:-14
 uniform highp vec3 rtgi_counts;
 uniform highp float rtgi_spacing;
@@ -2541,9 +2540,6 @@ FRAGMENT_SHADER_CODE
 #endif //ubershader-runtime
 
 	vec3 env_sky_open = env_reflection_light;
-	// How far this surface goes back to its look without RTGI, because of the
-	// fog in front of it.
-	float rtgi_fog_lift = 0.0;
 #if !defined(AMBIENT_LIGHT_DISABLED)
 	if (rtgi_enabled) {
 		float view_dist = length(vertex);
@@ -2598,11 +2594,9 @@ gi.rgb = probes.rgb + gi.rgb * (1.0 - probes.a);
 		// Sky visibility comes from the probes. Without them, trace for it.
 		float ray_open = gi.a < 0.999 ? rtgi_sky_rays(world_pos, world_normal) : 0.0;
 		vec2 open = mix(vec2(ray_open), sky_seen, gi.a);
-		// Skip places that see no sky, so rooms do not light up.
-		rtgi_fog_lift = (1.0 - exp(-rtgi_fog_density * view_dist * 3.0)) * smoothstep(0.02, 0.2, open.x);
-		ambient_light = mix(mix(ambient_light * open.x, gi.rgb, gi.a * gi_amount), ambient_light, rtgi_fog_lift);
+		ambient_light = mix(ambient_light * open.x, gi.rgb, gi.a * gi_amount);
 		// Where the sky is blocked, reflect the surrounding bounce light instead.
-		env_reflection_light = mix(mix(gi.rgb, env_reflection_light, open.y), env_reflection_light, rtgi_fog_lift);
+		env_reflection_light = mix(gi.rgb, env_reflection_light, open.y);
 	}
 #endif
 
@@ -2665,7 +2659,7 @@ gi.rgb = probes.rgb + gi.rgb * (1.0 - probes.a);
 	}
 
 	if (rtgi_enabled && roughness < rtgi_reflection_roughness) {
-		float amount = rtgi_fade(length(vertex), 0.0, 0.5) * (1.0 - smoothstep(rtgi_reflection_roughness * 0.5, rtgi_reflection_roughness, roughness)) * (1.0 - rtgi_fog_lift);
+		float amount = rtgi_fade(length(vertex), 0.0, 0.5) * (1.0 - smoothstep(rtgi_reflection_roughness * 0.5, rtgi_reflection_roughness, roughness));
 		if (amount > 0.0) {
 			highp vec3 ro = (camera_matrix * vec4(vertex, 1.0)).xyz;
 			vec3 wn = normalize(mat3(camera_matrix) * normal);
@@ -2850,7 +2844,7 @@ gi.rgb = probes.rgb + gi.rgb * (1.0 - probes.a);
 
 	if (rtgi_shadows && dot(normal, -light_direction_attenuation.xyz) > 0.0 && any(greaterThan(light_attenuation, shadow_color_contact.rgb + vec3(0.001)))) {
 		float rtgi_visible = rtgi_light_visibility(vertex, normal, -light_direction_attenuation.xyz, 100000.0);
-		light_attenuation = min(light_attenuation, mix(shadow_color_contact.rgb, vec3(1.0), mix(rtgi_visible, 1.0, rtgi_fog_lift)));
+		light_attenuation = min(light_attenuation, mix(shadow_color_contact.rgb, vec3(1.0), rtgi_visible));
 	}
 
 #endif // !defined(SHADOWS_DISABLED)
