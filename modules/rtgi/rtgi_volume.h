@@ -47,8 +47,9 @@ public:
 		MAX_CASCADES = 4,
 		MAX_LIGHTS = 16,
 		MAX_TRIS = 200000, // Unique triangles: instances of a mesh share them.
-		MAX_INSTANCES = 4096,
-		MAX_MESH_TRIS = 4000, // Heavier meshes are traced simplified.
+		MAX_INSTANCES = 16384,
+		MAX_MESH_TRIS = 4000, // Most detail one mesh is traced with.
+		MIN_MESH_TRIS = 125,
 		TILE_SIZE = 64, // Material textures are traced at this resolution.
 		MAX_TILES = 128,
 		TRI_TEXELS = 6,
@@ -128,6 +129,7 @@ private:
 	// Triangles of new trees built by the rebuild in progress, and whether
 	// some meshes were left for a later one.
 	int built_tris;
+	int mesh_tris = MAX_MESH_TRIS; // Current cap, lower with more meshes.
 	bool build_pending;
 	Map<uint64_t, Array> mesh_cache;
 	Map<ObjectID, Color> texture_cache;

@@ -354,6 +354,15 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 	}
 
 	key = hash_djb2_one_64(p_mesh.proxy, key);
+	// Only meshes over the cap change with it.
+	int full_tris = 0;
+	for (int i = 0; i < surfaces.size(); i++) {
+		int indices = mesh->surface_get_array_index_len(surfaces[i].index);
+		full_tris += (indices > 0 ? indices : mesh->surface_get_array_len(surfaces[i].index)) / 3;
+	}
+	if (!p_mesh.proxy && full_tris > mesh_tris) {
+		key = hash_djb2_one_64(mesh_tris, key);
+	}
 
 	if (blas_cache.has(key)) {
 		return key;
@@ -445,7 +454,7 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 	}
 	// Detailed meshes would use up the triangle limit, so trace a coarser copy:
 	// corners in the same grid cell merge, and flattened triangles drop out.
-	if (tris.size() > MAX_MESH_TRIS) {
+	if (!p_mesh.proxy && tris.size() > mesh_tris) {
 		float cell = mesh->get_aabb().get_longest_axis_size() / 128.0;
 		Vector<Tri> simple;
 		for (int pass = 0; pass < 16 && cell > 0; pass++, cell *= 1.4) {
@@ -465,7 +474,7 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 					simple.push_back(t);
 				}
 			}
-			if (simple.size() <= MAX_MESH_TRIS) {
+			if (simple.size() <= mesh_tris) {
 				break;
 			}
 		}
@@ -477,6 +486,13 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 		return 0;
 	}
 	if (r_tri_total + tris.size() > MAX_TRIS) {
+		// Small objects can still be traced as their box. A large mesh, such as
+		// a room, must not: the box would close over the camera.
+		if (!p_mesh.proxy && mesh->get_aabb().get_longest_axis_size() < 4.0) {
+			RTGIMesh box = p_mesh;
+			box.proxy = true;
+			return _get_blas(box, r_tri_total, r_used_arrays);
+		}
 		WARN_PRINT_ONCE("Ray traced GI: triangle limit reached, some meshes are not traced.");
 		return 0;
 	}
@@ -703,6 +719,17 @@ void RTGIVolume::_rebuild_geometry(const Vector<RTGIMesh> &p_meshes) {
 	Map<uint64_t, Vector2> offsets; // BLAS key to node and triangle start.
 	Vector<float> node_data, tri_data;
 	int tri_total = 0;
+	// The more different meshes there are, the less detail each gets.
+	Set<ObjectID> unique;
+	for (int i = 0; i < p_meshes.size() && i < MAX_INSTANCES; i++) {
+		if (!p_meshes[i].proxy) {
+			unique.insert(p_meshes[i].mesh->get_instance_id());
+		}
+	}
+	mesh_tris = MAX_MESH_TRIS;
+	while (mesh_tris > MIN_MESH_TRIS && int64_t(mesh_tris) * unique.size() > MAX_TRIS) {
+		mesh_tris /= 2;
+	}
 	// A node's copies of one mesh share a tree, so look it up only once.
 	Map<uint64_t, uint64_t> found_keys;
 	for (int i = 0; i < p_meshes.size() && instances.size() < MAX_INSTANCES; i++) {
