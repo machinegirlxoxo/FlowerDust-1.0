@@ -1590,21 +1590,9 @@ vec4 rtgi_irradiance(highp vec3 pos, vec3 n, vec3 to_eye, float view_dist) {
 	float cover = 0.0;
 	vec2 sky = vec2(0.0);
 	highp float spacing = rtgi_spacing;
-	// The sample point is moved off the surface, but must not pass through
-	// whatever is just above it, such as the next shelf of a table.
-	highp vec3 offset = (n * 0.8 + to_eye * 0.2) * rtgi_normal_bias;
-	highp float offset_length = length(offset);
-	if (ray_amount > 0.0 && offset_length > 0.01) {
-		highp float t;
-		int tri;
-		int inst;
-		if (rtgi_trace(pos + n * 0.005, offset / offset_length, offset_length, 0.001, false, false, t, tri, inst)) {
-			offset *= 0.5 * t / offset_length;
-		}
-	}
 	for (int c = 0; c < int(rtgi_cascades); c++) {
 		highp vec3 origin = c == 0 ? rtgi_origin0 : (c == 1 ? rtgi_origin1 : (c == 2 ? rtgi_origin2 : rtgi_origin3));
-		highp vec3 biased = pos + offset * (spacing / rtgi_spacing);
+		highp vec3 biased = pos + (n * 0.8 + to_eye * 0.2) * rtgi_normal_bias * (spacing / rtgi_spacing);
 		highp vec3 g = biased / spacing - vec3(0.5) - origin;
 		vec3 inside = min(g, rtgi_counts - vec3(1.0) - g);
 		float share = (1.0 - cover) * clamp(min(inside.x, min(inside.y, inside.z)) + 0.5, 0.0, 1.0);
