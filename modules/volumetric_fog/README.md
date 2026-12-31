@@ -9,6 +9,8 @@
 - Fog cards: add a `FogCard` node where you want a wisp or bank. Set `size`,
   `density`, `color`, `emissive` and `wind`. Alpha and normal textures are
   optional. Cards draw over the volumetric fog and ignore its interior test.
+- `Use Sky Light` colors the global fog with RTGI's sky color and energy, in
+  place of the two fog colors.
 
 Limits: 16 volumes, 16 omni/spot lights, halos cast no shadows, transparent
 surfaces are fogged by the depth behind them.

@@ -859,6 +859,9 @@ void Environment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_volumetric_fog_light_scatter", "value"), &Environment::set_volumetric_fog_light_scatter);
 	ClassDB::bind_method(D_METHOD("get_volumetric_fog_light_scatter"), &Environment::get_volumetric_fog_light_scatter);
 	ADD_PROPERTY(PropertyInfo(Variant::REAL, "volumetric_fog_light_scatter"), "set_volumetric_fog_light_scatter", "get_volumetric_fog_light_scatter");
+	ClassDB::bind_method(D_METHOD("set_volumetric_fog_use_sky_light", "value"), &Environment::set_volumetric_fog_use_sky_light);
+	ClassDB::bind_method(D_METHOD("is_volumetric_fog_using_sky_light"), &Environment::is_volumetric_fog_using_sky_light);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "volumetric_fog_use_sky_light"), "set_volumetric_fog_use_sky_light", "is_volumetric_fog_using_sky_light");
 	ClassDB::bind_method(D_METHOD("set_volumetric_fog_cover", "value"), &Environment::set_volumetric_fog_cover);
 	ClassDB::bind_method(D_METHOD("get_volumetric_fog_cover"), &Environment::get_volumetric_fog_cover);
 	ADD_PROPERTY(PropertyInfo(Variant::REAL, "volumetric_fog_cover", PROPERTY_HINT_RANGE, "0,20,0.1,or_greater"), "set_volumetric_fog_cover", "get_volumetric_fog_cover");

@@ -174,6 +174,10 @@ public:
 	void set_volumetric_fog_light_scatter(float p_value) { volumetric_fog_light_scatter = p_value; }
 	float get_volumetric_fog_light_scatter() const { return volumetric_fog_light_scatter; }
 
+	bool volumetric_fog_use_sky_light = false;
+	void set_volumetric_fog_use_sky_light(bool p_value) { volumetric_fog_use_sky_light = p_value; }
+	bool is_volumetric_fog_using_sky_light() const { return volumetric_fog_use_sky_light; }
+
 	float volumetric_fog_cover = 4.0;
 	void set_volumetric_fog_cover(float p_value) { volumetric_fog_cover = p_value; }
 	float get_volumetric_fog_cover() const { return volumetric_fog_cover; }

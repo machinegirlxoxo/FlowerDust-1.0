@@ -388,6 +388,14 @@ void VolumetricFogRenderer::_update() {
 		const StringName uniform = name == "color" ? "fog_color" : name;
 		material->set_shader_param(uniform, settings->get("volumetric_fog_" + name));
 	}
+	if (settings->is_volumetric_fog_using_sky_light()) {
+		// RTGI's sky light. Scaled in linear space, then turned back to sRGB
+		// for the color uniforms.
+		Color sky = settings->get_rtgi_sky_color().to_linear() * settings->get_rtgi_sky_energy();
+		sky.a = 1.0;
+		material->set_shader_param("fog_color", sky.to_srgb());
+		material->set_shader_param("sky_color", sky.to_srgb());
+	}
 	if (!global) {
 		material->set_shader_param("density", 0.0);
 	}
