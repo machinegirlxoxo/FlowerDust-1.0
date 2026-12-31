@@ -7,6 +7,8 @@
 #include "scene/resources/mesh.h"
 #include "scene/resources/texture.h"
 
+class MeshInstance;
+
 // A box of fog placed by hand.
 class VolumetricFogVolume : public Spatial {
 	GDCLASS(VolumetricFogVolume, Spatial);
@@ -55,6 +57,11 @@ class VolumetricFogRenderer : public Node {
 	Ref<ImageTexture> light_data;
 	Ref<ImageTexture> volume_data;
 	Vector<ObjectID> lights;
+	Vector<ObjectID> suns;
+	PoolVector<Vector3> solid_faces; // Opaque triangles, which block the sun.
+	Ref<TriangleMesh> solid_mesh;
+	Ref<Texture3D> sun_map;
+	Vector3 baked_sun_dir;
 
 	Vector3 grid_min;
 	Vector3 grid_size;
@@ -66,7 +73,10 @@ class VolumetricFogRenderer : public Node {
 	void _collect(Node *p_node, PoolVector<Vector3> &r_faces);
 	void _add_mesh(const Ref<Mesh> &p_mesh, const Transform &p_xform, PoolVector<Vector3> &r_faces);
 	bool _is_enclosed(const Ref<TriangleMesh> &p_mesh, const Vector3 &p_from, float p_length) const;
-	void _upload_interior_map();
+	Ref<Texture3D> _make_map(const Vector<uint8_t> &p_cells) const;
+	void _add_solid(const Ref<Mesh> &p_mesh, const Transform &p_xform, const Ref<Material> &p_override, const MeshInstance *p_instance = nullptr);
+	void _bake_sun(const Vector3 &p_to_sun);
+	void _update_sun(bool p_enabled);
 	void _update_lights();
 	void _upload(Ref<ImageTexture> &r_texture, const StringName &p_uniform, const PoolVector<uint8_t> &p_data, int p_width, int p_height);
 	void _update();

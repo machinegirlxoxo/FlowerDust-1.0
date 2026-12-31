@@ -26,6 +26,10 @@ uniform vec3 wind;
 uniform float light_scatter;
 uniform int steps;
 uniform float cover;
+uniform sampler3D sun_map;
+uniform bool sun_on;
+uniform vec3 sun_dir;
+uniform vec3 sun_color;
 
 void vertex() {
 	POSITION = vec4(VERTEX.xy, 0.0, 1.0);
@@ -71,6 +75,15 @@ float volumes_at(vec3 p, float inside, inout vec3 color) {
 	return total;
 }
 
+// 1.0 where the sun reaches. Everything outside the grid is in the open.
+float sun_at(vec3 world) {
+	vec3 uvw = (world - grid_min) / grid_size;
+	if (any(lessThan(uvw, vec3(0.0))) || any(greaterThan(uvw, vec3(1.0)))) {
+		return 1.0;
+	}
+	return textureLod(sun_map, uvw, 0.0).r;
+}
+
 vec3 lights_at(vec3 p) {
 	vec3 sum = vec3(0.0);
 	for (int i = 0; i < light_count; i++) {
@@ -107,6 +120,10 @@ void fragment() {
 	vec3 base_color = mix(fog_color.rgb, sky_color.rgb, smoothstep(0.0, 0.5, dir.y));
 	vec3 scattered = vec3(0.0);
 	float transmittance = 1.0;
+	// Brightest when looking toward the sun.
+	float g = 0.6;
+	float phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * dot(dir, sun_dir), 1.5);
+	vec3 sun_light = sun_color * (0.05 + 0.15 * phase);
 	float previous = 0.0;
 	for (int i = 0; i < steps; i++) {
 		// Shorter steps near the camera, where detail shows.
@@ -119,11 +136,15 @@ void fragment() {
 		float global_d = density > 0.0 ? density_at(p, TIME) * (1.0 - inside) : 0.0;
 		vec3 color = base_color * global_d;
 		float d = global_d + volumes_at(p, inside, color);
+		float sun = sun_on ? sun_at(p) : 0.0;
+		// Indoors there is no fog, but sunlit air still shows as a shaft.
+		float shaft = sun_on && density > 0.0 ? density_at(p, TIME) * inside * sun : 0.0;
+		d += shaft;
 		if (d <= 0.00001) {
 			continue;
 		}
 		float absorbed = 1.0 - exp(-d * step_len);
-		scattered += transmittance * absorbed * (color / d + lights_at(p) * light_scatter);
+		scattered += transmittance * absorbed * (color / d + lights_at(p) * light_scatter + sun_light * sun);
 		transmittance *= 1.0 - absorbed;
 		if (transmittance < 0.005) {
 			break;

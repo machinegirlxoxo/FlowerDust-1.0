@@ -59,8 +59,12 @@ void VolumetricFogRenderer::_collect(Node *p_node, PoolVector<Vector3> &r_faces)
 	}
 
 	Light *light = Object::cast_to<Light>(p_node);
-	if (light && !Object::cast_to<DirectionalLight>(light)) {
-		lights.push_back(light->get_instance_id());
+	if (light) {
+		if (Object::cast_to<DirectionalLight>(light)) {
+			suns.push_back(light->get_instance_id());
+		} else {
+			lights.push_back(light->get_instance_id());
+		}
 	}
 
 	Spatial *spatial = Object::cast_to<Spatial>(p_node);
@@ -69,12 +73,14 @@ void VolumetricFogRenderer::_collect(Node *p_node, PoolVector<Vector3> &r_faces)
 		MeshInstance *mi = Object::cast_to<MeshInstance>(spatial);
 		if (mi) {
 			_add_mesh(mi->get_mesh(), to_world, r_faces);
+			_add_solid(mi->get_mesh(), to_world, mi->get_material_override(), mi);
 		} else if (spatial->has_method("get_meshes")) {
 			// CSG shapes and GridMaps: pairs of Transform and Mesh.
 			Array meshes = spatial->call("get_meshes");
 			for (int i = 0; i + 1 < meshes.size(); i += 2) {
 				const Transform offset = meshes[i];
 				_add_mesh(meshes[i + 1], to_world * offset, r_faces);
+				_add_solid(meshes[i + 1], to_world * offset, Ref<Material>());
 			}
 		}
 	}
@@ -130,6 +136,8 @@ void VolumetricFogRenderer::bake_interiors() {
 	ERR_FAIL_COND(!is_inside_tree());
 
 	lights.clear();
+	suns.clear();
+	solid_faces = PoolVector<Vector3>();
 	PoolVector<Vector3> faces;
 	_collect(get_viewport(), faces);
 	frames_until_bake = -1;
@@ -215,28 +223,129 @@ void VolumetricFogRenderer::bake_interiors() {
 		}
 	}
 
-	_upload_interior_map();
+	solid_mesh.unref();
+	if (solid_faces.size() >= 3) {
+		solid_mesh.instance();
+		solid_mesh->create(solid_faces);
+	}
+	baked_sun_dir = Vector3(); // The sun map is made again when needed.
+
+	interior_map = _make_map(interior);
+	material->set_shader_param("interior_map", interior_map);
 	material->set_shader_param("grid_min", grid_min);
 	material->set_shader_param("grid_size", grid_size);
 }
 
-void VolumetricFogRenderer::_upload_interior_map() {
-	interior_map.instance();
-	interior_map->create(cells[0], cells[1], cells[2], Image::FORMAT_R8, Texture3D::FLAG_FILTER);
+Ref<Texture3D> VolumetricFogRenderer::_make_map(const Vector<uint8_t> &p_cells) const {
+	Ref<Texture3D> map;
+	map.instance();
+	map->create(cells[0], cells[1], cells[2], Image::FORMAT_R8, Texture3D::FLAG_FILTER);
 	const int slice = cells[0] * cells[1];
 	for (int z = 0; z < cells[2]; z++) {
 		PoolVector<uint8_t> data;
 		data.resize(slice);
 		{
 			PoolVector<uint8_t>::Write write = data.write();
-			memcpy(write.ptr(), interior.ptr() + z * slice, slice);
+			memcpy(write.ptr(), p_cells.ptr() + z * slice, slice);
 		}
 		Ref<Image> image;
 		image.instance();
 		image->create(cells[0], cells[1], false, Image::FORMAT_R8, data);
-		interior_map->set_layer_data(image, z);
+		map->set_layer_data(image, z);
 	}
-	material->set_shader_param("interior_map", interior_map);
+	return map;
+}
+
+// Glass and other see-through surfaces let the sun in.
+void VolumetricFogRenderer::_add_solid(const Ref<Mesh> &p_mesh, const Transform &p_xform, const Ref<Material> &p_override, const MeshInstance *p_instance) {
+	if (p_mesh.is_null()) {
+		return;
+	}
+	for (int s = 0; s < p_mesh->get_surface_count(); s++) {
+		Ref<Material> mat = p_override;
+		if (mat.is_null() && p_instance && s < p_instance->get_surface_material_count()) {
+			mat = p_instance->get_surface_material(s);
+		}
+		if (mat.is_null()) {
+			mat = p_mesh->surface_get_material(s);
+		}
+		const SpatialMaterial *spatial = Object::cast_to<SpatialMaterial>(mat.ptr());
+		if (spatial && spatial->get_feature(SpatialMaterial::FEATURE_TRANSPARENT)) {
+			continue;
+		}
+		if (p_mesh->surface_get_primitive_type(s) != Mesh::PRIMITIVE_TRIANGLES) {
+			continue;
+		}
+		const Array arrays = p_mesh->surface_get_arrays(s);
+		const PoolVector<Vector3> vertices = arrays[Mesh::ARRAY_VERTEX];
+		const PoolVector<int> indices = arrays[Mesh::ARRAY_INDEX];
+		const int count = indices.size() ? indices.size() : vertices.size();
+		PoolVector<Vector3>::Read v = vertices.read();
+		PoolVector<int>::Read idx = indices.read();
+		for (int i = 0; i + 2 < count; i += 3) {
+			for (int c = 0; c < 3; c++) {
+				solid_faces.push_back(p_xform.xform(v[indices.size() ? idx[i + c] : i + c]));
+			}
+		}
+	}
+}
+
+// Casts a ray from every cell toward the sun.
+void VolumetricFogRenderer::_bake_sun(const Vector3 &p_to_sun) {
+	Vector<uint8_t> lit;
+	lit.resize(cells[0] * cells[1] * cells[2]);
+	uint8_t *w = lit.ptrw();
+	const Vector3 step(grid_size.x / cells[0], grid_size.y / cells[1], grid_size.z / cells[2]);
+	const Vector3 reach = p_to_sun * grid_size.length();
+	Vector3 point, normal;
+	for (int z = 0; z < cells[2]; z++) {
+		for (int y = 0; y < cells[1]; y++) {
+			for (int x = 0; x < cells[0]; x++) {
+				const Vector3 p = grid_min + Vector3(x + 0.5, y + 0.5, z + 0.5) * step;
+				const bool blocked = solid_mesh.is_valid() && solid_mesh->intersect_segment(p, p + reach, point, normal);
+				w[(z * cells[1] + y) * cells[0] + x] = blocked ? 0 : 255;
+			}
+		}
+	}
+	// Soften the steps left by the grid, one axis at a time.
+	const int stride[3] = { 1, cells[0], cells[0] * cells[1] };
+	for (int axis = 0; axis < 3; axis++) {
+		const Vector<uint8_t> source = lit;
+		const uint8_t *r = source.ptr();
+		w = lit.ptrw();
+		for (int i = 0; i < source.size(); i++) {
+			const int at = (i / stride[axis]) % cells[axis];
+			const int before = at > 0 ? i - stride[axis] : i;
+			const int after = at < cells[axis] - 1 ? i + stride[axis] : i;
+			w[i] = (r[before] + 2 * r[i] + r[after]) / 4;
+		}
+	}
+	sun_map = _make_map(lit);
+	material->set_shader_param("sun_map", sun_map);
+	baked_sun_dir = p_to_sun;
+}
+
+void VolumetricFogRenderer::_update_sun(bool p_enabled) {
+	DirectionalLight *sun = nullptr;
+	for (int i = 0; p_enabled && i < suns.size() && !sun; i++) {
+		DirectionalLight *light = Object::cast_to<DirectionalLight>(ObjectDB::get_instance(suns[i]));
+		if (light && light->is_inside_tree() && light->is_visible_in_tree() && !light->is_negative()) {
+			sun = light;
+		}
+	}
+	const bool on = sun && !interior.empty();
+	material->set_shader_param("sun_on", on);
+	if (!on) {
+		return;
+	}
+	const Vector3 to_sun = sun->get_global_transform().basis.get_axis(2).normalized();
+	// A slowly turning sun is only traced again every couple of degrees.
+	if (baked_sun_dir.dot(to_sun) < 0.9994) {
+		_bake_sun(to_sun);
+	}
+	const Color color = sun->get_color().to_linear();
+	material->set_shader_param("sun_dir", to_sun);
+	material->set_shader_param("sun_color", Vector3(color.r, color.g, color.b) * sun->get_param(Light::PARAM_ENERGY));
 }
 
 bool VolumetricFogRenderer::is_interior(const Vector3 &p_global_position) const {
@@ -400,6 +509,7 @@ void VolumetricFogRenderer::_update() {
 		material->set_shader_param("density", 0.0);
 	}
 	_update_lights();
+	_update_sun(settings->is_volumetric_fog_sun_scattering());
 }
 
 void VolumetricFogRenderer::_notification(int p_what) {
