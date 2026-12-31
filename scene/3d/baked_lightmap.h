@@ -196,6 +196,8 @@ private:
 	void _save_image(String &r_base_path, Ref<Image> p_img, bool p_use_srgb);
 
 protected:
+	// Lets a subclass set up the scene before it is read.
+	virtual void _prepare_bake(Node *p_from_node) {}
 	static void _bind_methods();
 	void _validate_property(PropertyInfo &property) const;
 	void _notification(int p_what);

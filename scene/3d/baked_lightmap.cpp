@@ -576,6 +576,8 @@ BakedLightmap::BakeError BakedLightmap::bake(Node *p_from_node, String p_data_sa
 		return BAKE_ERROR_NO_ROOT;
 	}
 
+	_prepare_bake(p_from_node ? p_from_node : get_parent());
+
 	bool no_save_path = false;
 	if (p_data_save_path == "" && (get_light_data().is_null() || !get_light_data()->get_path().is_resource_file())) {
 		no_save_path = true;
