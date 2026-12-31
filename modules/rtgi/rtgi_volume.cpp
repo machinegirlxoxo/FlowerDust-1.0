@@ -443,6 +443,36 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 			tris.push_back(tri);
 		}
 	}
+	// Detailed meshes would use up the triangle limit, so trace a coarser copy:
+	// corners in the same grid cell merge, and flattened triangles drop out.
+	if (tris.size() > MAX_MESH_TRIS) {
+		float cell = mesh->get_aabb().get_longest_axis_size() / 128.0;
+		Vector<Tri> simple;
+		for (int pass = 0; pass < 16 && cell > 0; pass++, cell *= 1.4) {
+			Map<Vector3, Vector3> corners;
+			simple.clear();
+			for (int i = 0; i < tris.size(); i++) {
+				Tri t = tris[i];
+				Vector3 *v[3] = { &t.v0, &t.v1, &t.v2 };
+				for (int c = 0; c < 3; c++) {
+					const Vector3 key = (*v[c] / cell).floor();
+					if (!corners.has(key)) {
+						corners[key] = *v[c];
+					}
+					*v[c] = corners[key];
+				}
+				if (t.v0 != t.v1 && t.v1 != t.v2 && t.v2 != t.v0) {
+					simple.push_back(t);
+				}
+			}
+			if (simple.size() <= MAX_MESH_TRIS) {
+				break;
+			}
+		}
+		if (simple.size()) {
+			tris = simple;
+		}
+	}
 	if (tris.empty()) {
 		return 0;
 	}

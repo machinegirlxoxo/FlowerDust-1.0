@@ -48,6 +48,7 @@ public:
 		MAX_LIGHTS = 16,
 		MAX_TRIS = 200000, // Unique triangles: instances of a mesh share them.
 		MAX_INSTANCES = 4096,
+		MAX_MESH_TRIS = 4000, // Heavier meshes are traced simplified.
 		TILE_SIZE = 64, // Material textures are traced at this resolution.
 		MAX_TILES = 128,
 		TRI_TEXELS = 6,
