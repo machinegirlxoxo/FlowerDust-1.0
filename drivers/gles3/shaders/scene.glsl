@@ -1596,8 +1596,9 @@ vec4 rtgi_irradiance(highp vec3 pos, vec3 n, vec3 to_eye, float view_dist) {
 	highp float offset_length = length(offset);
 	if (ray_amount > 0.0 && offset_length > 0.01) {
 		highp float t;
+		int tri;
 		int inst;
-		if (rtgi_closest(pos + n * 0.005, offset / offset_length, t, inst) >= 0 && t < offset_length) {
+		if (rtgi_trace(pos + n * 0.005, offset / offset_length, offset_length, 0.001, false, false, t, tri, inst)) {
 			offset *= 0.5 * t / offset_length;
 		}
 	}
