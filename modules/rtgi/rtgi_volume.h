@@ -46,6 +46,8 @@ public:
 		PROBES = NX * NY * NZ,
 		MAX_CASCADES = 4,
 		MAX_LIGHTS = 16,
+		SKY_WIDTH = 64,
+		SKY_HEIGHT = 32,
 		MAX_TRIS = 200000, // Unique triangles: instances of a mesh share them.
 		MAX_INSTANCES = 16384,
 		MAX_MESH_TRIS = 4000, // Most detail one mesh is traced with.
@@ -104,7 +106,8 @@ private:
 	RID mat_trace, mat_blend[2];
 	RID vp_trace, vp_blend[2];
 	RID canvas[4], item[4];
-	RID tex_lights, tex_scene;
+	RID tex_lights, tex_scene, tex_sky;
+	uint64_t sky_hash;
 	// The surface cache: lighting stored on each instance's triangles.
 	RID shader_cache, mat_cache, vp_cache;
 	int cache_texels, cache_owner_start, cache_generation;
@@ -165,6 +168,7 @@ private:
 	void _update_transforms();
 	Vector3 _target_origin(int p_cascade, const Transform &p_camera) const;
 	void _send_environment();
+	void _update_sky();
 
 public:
 	ObjectID camera_id;

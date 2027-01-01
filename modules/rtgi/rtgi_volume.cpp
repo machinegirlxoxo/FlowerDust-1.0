@@ -7,6 +7,7 @@
 #include "core/sort_array.h"
 #include "rtgi_shaders.h"
 #include "scene/resources/material.h"
+#include "scene/resources/sky.h"
 #include "scene/resources/texture.h"
 #include "servers/visual_server.h"
 
@@ -944,6 +945,8 @@ void RTGIVolume::_create_resources() {
 
 	tex_lights = vs->texture_create();
 	tex_scene = vs->texture_create();
+	tex_sky = vs->texture_create();
+	sky_hash = 0;
 
 	Size2 atlas_size(NX * NZ * 16, NY * 24 * cascade_count);
 	Size2 sizes[4] = { Size2(max_rays, PROBES), atlas_size, atlas_size, Size2(CACHE_WIDTH, 1) };
@@ -1015,6 +1018,7 @@ void RTGIVolume::_free_resources() {
 	vs->free(shader_cache);
 	vs->free(tex_lights);
 	vs->free(tex_scene);
+	vs->free(tex_sky);
 	instances.clear();
 	blas_cache.clear();
 	tile_cache.clear();
@@ -1062,6 +1066,125 @@ Vector3 RTGIVolume::_target_origin(int p_cascade, const Transform &p_camera) con
 		}
 	}
 	return origin;
+}
+
+// Bakes the light arriving from each direction into a small lat-long map that
+// missed probe rays read. It comes from the Environment's sky when it has one,
+// and from the flat sky color otherwise. Nothing else adds sky light to the
+// probes, so a ray that cannot get out brings none in.
+void RTGIVolume::_update_sky() {
+	const float energy = env->get_rtgi_sky_energy();
+	const Environment::BGMode mode = env->get_background();
+	Ref<ProceduralSky> procedural;
+	Ref<Texture> panorama;
+	if (env->get_rtgi_sky_from_environment() && (mode == Environment::BG_SKY || mode == Environment::BG_COLOR_SKY)) {
+		procedural = env->get_sky();
+		Ref<PanoramaSky> pano_sky = env->get_sky();
+		if (pano_sky.is_valid()) {
+			panorama = pano_sky->get_panorama();
+		}
+	}
+	const Basis to_sky = env->get_sky_orientation().inverse();
+	const Color flat = env->get_rtgi_sky_color().to_linear() * energy;
+	const float scale = energy * env->get_bg_energy();
+
+	uint64_t hash = hash_djb2_one_64(Variant(flat).hash());
+	hash = hash_djb2_one_64(Variant(scale).hash(), hash);
+	hash = hash_djb2_one_64(Variant(to_sky).hash(), hash);
+	if (procedural.is_valid()) {
+		const Variant values[] = { procedural->get_sky_top_color(), procedural->get_sky_horizon_color(), procedural->get_sky_curve(), procedural->get_sky_energy(),
+			procedural->get_ground_bottom_color(), procedural->get_ground_horizon_color(), procedural->get_ground_curve(), procedural->get_ground_energy() };
+		for (int i = 0; i < 8; i++) {
+			hash = hash_djb2_one_64(values[i].hash(), hash);
+		}
+	} else if (panorama.is_valid()) {
+		hash = hash_djb2_one_64(panorama->get_instance_id(), hash);
+	}
+	if (hash == sky_hash) {
+		return;
+	}
+	sky_hash = hash;
+	still_ticks = 0;
+
+	Ref<Image> img;
+	if (panorama.is_valid()) {
+		img = panorama->get_data();
+		if (img.is_valid() && !img->empty()) {
+			img = img->duplicate();
+			if (img->is_compressed() && img->decompress() != OK) {
+				img.unref();
+			}
+		} else {
+			img.unref();
+		}
+	}
+	const bool srgb = img.is_valid() && img->get_format() < Image::FORMAT_RF;
+	if (img.is_valid()) {
+		img->lock();
+	}
+
+	Vector<float> data;
+	data.resize(SKY_WIDTH * SKY_HEIGHT * 4);
+	float *w = data.ptrw();
+	float average = 0;
+	for (int y = 0; y < SKY_HEIGHT; y++) {
+		for (int x = 0; x < SKY_WIDTH; x++) {
+			Color sum(0, 0, 0);
+			for (int s = 0; s < 16; s++) {
+				const float phi = (x + (s % 4 + 0.5) / 4.0) / SKY_WIDTH * Math_TAU;
+				const float theta = (y + (s / 4 + 0.5) / 4.0) / SKY_HEIGHT * Math_PI;
+				Vector3 d(Math::sin(phi) * Math::sin(theta), Math::cos(theta), Math::cos(phi) * Math::sin(theta));
+				// The same flips as the shader that draws the sky.
+				d.z = -d.z;
+				d = to_sky.xform(d);
+				d.z = -d.z;
+				const float angle = Math::acos(CLAMP(d.y, -1.0f, 1.0f));
+				Color c = flat;
+				if (procedural.is_valid()) {
+					// Without the sun disk: a DirectionalLight provides the sun.
+					if (d.y < 0) {
+						const float t = (angle - Math_PI * 0.5) / (Math_PI * 0.5);
+						c = procedural->get_ground_horizon_color().to_linear().linear_interpolate(procedural->get_ground_bottom_color().to_linear(), Math::ease(t, procedural->get_ground_curve()));
+						c = c * (procedural->get_ground_energy() * scale);
+					} else {
+						const float t = angle / (Math_PI * 0.5);
+						c = procedural->get_sky_horizon_color().to_linear().linear_interpolate(procedural->get_sky_top_color().to_linear(), Math::ease(1.0 - t, procedural->get_sky_curve()));
+						c = c * (procedural->get_sky_energy() * scale);
+					}
+				} else if (img.is_valid()) {
+					const float u = Math::fposmod(Math::atan2(d.x, d.z) / float(Math_TAU), 1.0f);
+					c = img->get_pixel(MIN(int(u * img->get_width()), img->get_width() - 1), MIN(int(angle / Math_PI * img->get_height()), img->get_height() - 1));
+					if (srgb) {
+						c = c.to_linear();
+					}
+					c = c * scale;
+				}
+				sum += c;
+			}
+			sum = sum * (1.0 / 16.0);
+			float *texel = w + (y * SKY_WIDTH + x) * 4;
+			texel[0] = sum.r;
+			texel[1] = sum.g;
+			texel[2] = sum.b;
+			texel[3] = 1;
+			average += MAX(sum.r, MAX(sum.g, sum.b));
+		}
+	}
+	if (img.is_valid()) {
+		img->unlock();
+		// A painted sun is far brighter than the rest of the sky and would make
+		// the probes flicker. A DirectionalLight provides the sun.
+		const float limit = average / (SKY_WIDTH * SKY_HEIGHT) * 8.0;
+		for (int i = 0; i < SKY_WIDTH * SKY_HEIGHT; i++) {
+			const float peak = MAX(w[i * 4], MAX(w[i * 4 + 1], w[i * 4 + 2]));
+			if (peak > limit && peak > 0) {
+				for (int c = 0; c < 3; c++) {
+					w[i * 4 + c] *= limit / peak;
+				}
+			}
+		}
+	}
+	_upload(tex_sky, data);
 }
 
 void RTGIVolume::_send_environment() {
@@ -1115,6 +1238,7 @@ void RTGIVolume::update(Camera *p_camera, RID p_root_viewport) {
 		return; // Tracing an empty scene would let sky light into the history.
 	}
 	_update_transforms();
+	_update_sky();
 	if (env_revision != env->get_rtgi_revision()) {
 		env_revision = env->get_rtgi_revision();
 		still_ticks = 0;
@@ -1244,7 +1368,6 @@ void RTGIVolume::update(Camera *p_camera, RID p_root_viewport) {
 		vs->material_set_param(mats[i], "prev_atlas", prev_tex);
 	}
 	static const char *origin_names[MAX_CASCADES] = { "origin0", "origin1", "origin2", "origin3" };
-	Color sky = env->get_rtgi_sky_color().to_linear() * env->get_rtgi_sky_energy();
 	// The probe rays and the surface cache light surfaces the same way.
 	bool use_cache = bool(GLOBAL_GET("rendering/quality/rtgi/surface_cache")) && cache_texels > 0;
 	RID lit[2] = { mat_trace, mat_cache };
@@ -1252,7 +1375,6 @@ void RTGIVolume::update(Camera *p_camera, RID p_root_viewport) {
 		vs->material_set_param(lit[m], "scene", tex_scene);
 		vs->material_set_param(lit[m], "lights", tex_lights);
 		vs->material_set_param(lit[m], "light_count", light_count);
-		vs->material_set_param(lit[m], "sky", Vector3(sky.r, sky.g, sky.b));
 		vs->material_set_param(lit[m], "bounce", env->get_rtgi_bounce());
 		vs->material_set_param(lit[m], "normal_bias", env->get_rtgi_normal_bias());
 		vs->material_set_param(lit[m], "probe_visibility", RTGIQuality::get().visibility_rays && env->get_rtgi_probe_visibility_rays() ? 1.0 : 0.0);
@@ -1262,6 +1384,7 @@ void RTGIVolume::update(Camera *p_camera, RID p_root_viewport) {
 			vs->material_set_param(lit[m], origin_names[i], cascades[i].origin);
 		}
 	}
+	vs->material_set_param(mat_trace, "sky_map", tex_sky);
 	vs->material_set_param(mat_trace, "cache", vs->viewport_get_texture(vp_cache));
 	vs->material_set_param(mat_trace, "cache_generation", use_cache ? float(cache_generation) : 0.0f);
 	if (use_cache) {

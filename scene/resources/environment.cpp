@@ -1062,6 +1062,7 @@ void Environment::_bind_methods() {
 	RTGI_BIND(BOOL, probe_visibility_rays, PROPERTY_HINT_NONE, "");
 	RTGI_BIND(BOOL, reflections, PROPERTY_HINT_NONE, "");
 	RTGI_BIND(REAL, reflection_max_roughness, PROPERTY_HINT_RANGE, "0,1,0.01");
+	RTGI_BIND(BOOL, sky_from_environment, PROPERTY_HINT_NONE, "");
 	RTGI_BIND(COLOR, sky_color, PROPERTY_HINT_NONE, "");
 	RTGI_BIND(REAL, sky_energy, PROPERTY_HINT_RANGE, "0,16,0.01");
 #undef RTGI_BIND

@@ -209,6 +209,7 @@ private:
 	float rtgi_reflection_max_roughness = 0.4;
 	Color rtgi_sky_color = Color(0.5, 0.65, 0.9);
 	float rtgi_sky_energy = 1.0;
+	bool rtgi_sky_from_environment = true;
 	uint32_t rtgi_revision = 0;
 	static int rtgi_enabled_count;
 
@@ -380,6 +381,7 @@ public:
 	RTGI_PARAM(float, reflection_max_roughness)
 	RTGI_PARAM(Color, sky_color)
 	RTGI_PARAM(float, sky_energy)
+	RTGI_PARAM(bool, sky_from_environment)
 #undef RTGI_PARAM
 	uint32_t get_rtgi_revision() const { return rtgi_revision; }
 	// Lets the renderer skip all GI work while no environment asks for it.

@@ -43,7 +43,6 @@ uniform sampler2D scene;
 uniform sampler2D lights;
 uniform sampler2D prev_atlas;
 uniform int light_count;
-uniform vec3 sky;
 uniform float bounce;
 uniform float normal_bias;
 uniform float probe_visibility;
@@ -369,6 +368,20 @@ vec4 cached_radiance(int tri, int inst, vec3 pos) {
 	return vec4(mix(mix(a.rgb, b.rgb, f.x), mix(c.rgb, d.rgb, f.x), f.y), 1.0);
 }
 
+uniform sampler2D sky_map; // 64 x 32, latitude and longitude.
+
+vec3 sky_radiance(vec3 d) {
+	vec2 at = vec2(atan(d.x, d.z) / 6.2831853 * 64.0, acos(clamp(d.y, -1.0, 1.0)) / 3.14159265 * 32.0) - 0.5;
+	ivec2 a = ivec2(floor(at));
+	vec2 f = at - vec2(a);
+	int x0 = (a.x + 64) % 64;
+	int x1 = (x0 + 1) % 64;
+	int y0 = clamp(a.y, 0, 31) * 64;
+	int y1 = clamp(a.y + 1, 0, 31) * 64;
+	return mix(mix(fetch(sky_map, y0 + x0).rgb, fetch(sky_map, y0 + x1).rgb, f.x),
+			mix(fetch(sky_map, y1 + x0).rgb, fetch(sky_map, y1 + x1).rgb, f.x), f.y);
+}
+
 void fragment() {
 	int ray = int(FRAGCOORD.x);
 	int probe = int(FRAGCOORD.y);
@@ -384,7 +397,7 @@ void fragment() {
 		float t;
 		int h, inst;
 		if (!scene_trace(ro, rd, 1e5, 1e-4, false, false, t, h, inst)) {
-			COLOR = vec4(sky, 6e4);
+			COLOR = vec4(sky_radiance(rd), 6e4);
 		} else {
 			vec3 n = scene_normal(h, inst);
 			if (dot(n, rd) > 0.0) {
