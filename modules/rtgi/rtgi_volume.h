@@ -65,6 +65,8 @@ private:
 		Vector3 v0, v1, v2; // Mesh space.
 		Color albedo, emission;
 		bool casts_shadow;
+		bool two_sided;
+		float cutout; // Alpha below this is a hole. 0 for solid surfaces.
 		Vector2 uv0, uv1, uv2;
 		int albedo_tile, emission_tile; // Into BLAS::tiles, -1 for none.
 	};

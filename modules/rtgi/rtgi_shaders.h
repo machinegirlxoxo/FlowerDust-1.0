@@ -60,6 +60,18 @@ vec4 scene_data(int i) {
 	return fetch(scene, i);
 }
 
+bool scene_hole(int tri, float u, float v) {
+	vec4 c = scene_data(tri + 2);
+	if (c.w < 0.0) {
+		return false;
+	}
+	vec4 uvs = scene_data(tri + 5);
+	vec2 uv = uvs.xy * (1.0 - u - v) + uvs.zw * u + vec2(scene_data(tri).w, scene_data(tri + 1).w) * v;
+	ivec2 t = ivec2(fract(uv) * 64.0) % 64;
+	float threshold = fract(scene_data(tri + 3).w) * 2.0;
+	return scene_data(int(c.w) + t.y * 64 + t.x).a < threshold;
+}
+
 // Walks the top level tree in world space, then each mesh's tree in its own
 // space. Returns true on a hit, with the texels of the triangle and instance.
 bool scene_trace(vec3 ro, vec3 rd, float tmax, float tmin, bool any_hit, bool shadow_only, out float t_hit, out int tri_hit, out int inst_hit) {
@@ -137,7 +149,11 @@ bool scene_trace(vec3 ro, vec3 rd, float tmax, float tmin, bool any_hit, bool sh
 					}
 					float t = dot(e2, cr) / det;
 					// w is zero for geometry that casts no shadow.
-					if (t > tmin && t < t_hit && (!shadow_only || scene_data(base + 3).w > 0.5)) {
+					if (t > tmin && t < t_hit && (!shadow_only || (int(scene_data(base + 3).w) & 1) != 0)) {
+						// Rays go through the holes of cut out surfaces.
+						if ((int(scene_data(base + 3).w) & 4) != 0 && scene_hole(base, u, v)) {
+							continue;
+						}
 						t_hit = t;
 						tri_hit = base;
 						inst_hit = inst;
@@ -400,12 +416,17 @@ void fragment() {
 			COLOR = vec4(sky_radiance(rd), 6e4);
 		} else {
 			vec3 n = scene_normal(h, inst);
+			bool flipped = dot(n, rd) > 0.0 && (int(scene_data(h + 3).w) & 2) != 0;
+			if (flipped) {
+				n = -n;
+			}
 			if (dot(n, rd) > 0.0) {
 				// Back face: the probe is probably inside geometry.
 				COLOR = vec4(0.0, 0.0, 0.0, t * 0.2);
 			} else {
 				vec3 p = ro + rd * t + n * 0.01;
-				vec4 stored = cached_radiance(h, inst, p);
+				// The cache only holds the front.
+				vec4 stored = flipped ? vec4(0.0) : cached_radiance(h, inst, p);
 				COLOR = vec4(stored.a > 0.5 ? stored.rgb : surface_radiance(h, inst, p, n), t);
 			}
 		}

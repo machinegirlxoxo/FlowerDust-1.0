@@ -159,8 +159,9 @@ uint64_t RTGIVolume::_get_tile(const Ref<Texture> &p_texture, const Color &p_col
 	for (int y = 0; y < TILE_SIZE; y++) {
 		for (int x = 0; x < TILE_SIZE; x++) {
 			Color c = img->get_pixel(x, y).to_linear();
+			const float alpha = p_add ? 1 : c.a * tint.a;
 			c = (p_add ? c + tint : c * tint) * p_energy;
-			_push(texels, Vector3(c.r, c.g, c.b), 1);
+			_push(texels, Vector3(c.r, c.g, c.b), alpha);
 		}
 	}
 	img->unlock();
@@ -310,10 +311,18 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 		Surface surface;
 		surface.index = s;
 		_material_colors(mat, surface.proto.albedo, surface.proto.emission);
-		// Transparent surfaces are see-through, so they cast no traced shadow.
+		// Alpha tested and textured transparent surfaces have holes that rays pass
+		// through. Other transparent surfaces cast no traced shadow.
 		Ref<SpatialMaterial> sm = mat;
+		const bool scissor = sm.is_valid() && sm->get_flag(SpatialMaterial::FLAG_USE_ALPHA_SCISSOR);
+		const bool transparent = sm.is_valid() && sm->get_feature(SpatialMaterial::FEATURE_TRANSPARENT);
+		surface.proto.cutout = 0;
+		if ((scissor || transparent) && sm->get_texture(SpatialMaterial::TEXTURE_ALBEDO).is_valid()) {
+			surface.proto.cutout = scissor ? CLAMP(sm->get_alpha_scissor_threshold(), 0.01f, 0.99f) : 0.5f;
+		}
+		surface.proto.two_sided = sm.is_valid() && sm->get_cull_mode() == SpatialMaterial::CULL_DISABLED;
 		surface.proto.casts_shadow = _cast_shadows_setting(p_mesh) != GeometryInstance::SHADOW_CASTING_SETTING_OFF &&
-				!(sm.is_valid() && (sm->get_feature(SpatialMaterial::FEATURE_TRANSPARENT) || sm->get_flag(SpatialMaterial::FLAG_USE_ALPHA_SCISSOR)));
+				(surface.proto.cutout > 0 || !(transparent || scissor));
 		surface.proto.albedo_tile = -1;
 		surface.proto.emission_tile = -1;
 		surface.uv_scale = Vector3(1, 1, 1);
@@ -347,6 +356,8 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 		key = hash_djb2_one_64(Variant(surfaces[i].proto.albedo).hash(), key);
 		key = hash_djb2_one_64(Variant(surfaces[i].proto.emission).hash(), key);
 		key = hash_djb2_one_64(surfaces[i].proto.casts_shadow, key);
+		key = hash_djb2_one_64(surfaces[i].proto.two_sided, key);
+		key = hash_djb2_one_64(Variant(surfaces[i].proto.cutout).hash(), key);
 		key = hash_djb2_one_64(Variant(surfaces[i].uv_scale).hash(), key);
 		key = hash_djb2_one_64(Variant(surfaces[i].uv_offset).hash(), key);
 	}
@@ -521,7 +532,7 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 		_push(blas.tris, t.v0, t.uv2.x);
 		_push(blas.tris, t.v1 - t.v0, t.uv2.y);
 		_push(blas.tris, t.v2 - t.v0, t.albedo_tile);
-		_push(blas.tris, Vector3(t.albedo.r, t.albedo.g, t.albedo.b), t.casts_shadow ? 1 : 0);
+		_push(blas.tris, Vector3(t.albedo.r, t.albedo.g, t.albedo.b), (t.casts_shadow ? 1 : 0) + (t.two_sided ? 2 : 0) + (t.cutout > 0 ? 4 + t.cutout * 0.5 : 0));
 		_push(blas.tris, Vector3(t.emission.r, t.emission.g, t.emission.b), t.emission_tile);
 		_push(blas.tris, Vector3(t.uv0.x, t.uv0.y, t.uv1.x), t.uv1.y);
 	}

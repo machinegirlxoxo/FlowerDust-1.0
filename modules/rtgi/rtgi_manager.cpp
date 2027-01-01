@@ -122,6 +122,28 @@ static void _add_geometry(Vector<RTGIMesh> &r_meshes, Spatial *p_node) {
 #endif
 }
 
+// Whether the mesh has holes in it, which a box stand-in would fill.
+static bool _has_holes(const RTGIMesh &p_mesh) {
+	GeometryInstance *gi = Object::cast_to<GeometryInstance>(p_mesh.node);
+	MeshInstance *mi = Object::cast_to<MeshInstance>(p_mesh.node);
+	for (int s = 0; s < p_mesh.mesh->get_surface_count(); s++) {
+		Ref<SpatialMaterial> mat;
+		if (gi) {
+			mat = gi->get_material_override();
+		}
+		if (mat.is_null() && mi) {
+			mat = mi->get_surface_material(s);
+		}
+		if (mat.is_null()) {
+			mat = p_mesh.mesh->surface_get_material(s);
+		}
+		if (mat.is_valid() && (mat->get_flag(SpatialMaterial::FLAG_USE_ALPHA_SCISSOR) || mat->get_feature(SpatialMaterial::FEATURE_TRANSPARENT))) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // Whether anything on the mesh glows. Small lamps light far more than their size
 // suggests, so they are never skipped.
 static bool _glows(const RTGIMesh &p_mesh) {
@@ -242,7 +264,7 @@ void RTGIManager::_scan(SceneTree *p_tree) {
 			// Things that look small from here only need their rough shape.
 			// Lamps keep theirs, and so do GridMap walls.
 			AABB box = mesh.get_global_transform().xform(mesh.mesh->get_aabb());
-			mesh.proxy = box.get_longest_axis_size() < near_meshes[i].distance * proxy_size && !_glows(mesh);
+			mesh.proxy = box.get_longest_axis_size() < near_meshes[i].distance * proxy_size && !_glows(mesh) && !_has_holes(mesh);
 #ifdef MODULE_GRIDMAP_ENABLED
 			mesh.proxy = mesh.proxy && !Object::cast_to<GridMap>(mesh.node);
 #endif

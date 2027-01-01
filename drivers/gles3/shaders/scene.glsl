@@ -1281,6 +1281,18 @@ vec4 rtgi_data(int i) {
 	return texelFetch(rtgi_scene, ivec2(i % 1024, i / 1024), 0);
 }
 
+bool rtgi_hole(int tri, highp float u, highp float v) {
+	highp vec4 c = rtgi_data(tri + 2);
+	if (c.w < 0.0) {
+		return false;
+	}
+	highp vec4 uvs = rtgi_data(tri + 5);
+	highp vec2 uv = uvs.xy * (1.0 - u - v) + uvs.zw * u + vec2(rtgi_data(tri).w, rtgi_data(tri + 1).w) * v;
+	ivec2 t = ivec2(fract(uv) * 64.0) % 64;
+	float threshold = fract(rtgi_data(tri + 3).w) * 2.0;
+	return rtgi_data(int(c.w) + t.y * 64 + t.x).a < threshold;
+}
+
 // Walks the top level tree in world space, then each mesh's tree in its own
 // space. Returns true on a hit, with the texels of the triangle and instance.
 bool rtgi_trace(highp vec3 ro, highp vec3 rd, highp float tmax, highp float tmin, bool any_hit, bool shadow_only, out highp float t_hit, out int tri_hit, out int inst_hit) {
@@ -1358,7 +1370,11 @@ bool rtgi_trace(highp vec3 ro, highp vec3 rd, highp float tmax, highp float tmin
 					}
 					highp float t = dot(e2, cr) / det;
 					// w is zero for geometry that casts no shadow.
-					if (t > tmin && t < t_hit && (!shadow_only || rtgi_data(base + 3).w > 0.5)) {
+					if (t > tmin && t < t_hit && (!shadow_only || (int(rtgi_data(base + 3).w) & 1) != 0)) {
+						// Rays go through the holes of cut out surfaces.
+						if ((int(rtgi_data(base + 3).w) & 4) != 0 && rtgi_hole(base, u, v)) {
+							continue;
+						}
 						t_hit = t;
 						tri_hit = base;
 						inst_hit = inst;
@@ -1698,6 +1714,7 @@ vec3 rtgi_shade_hit(int base, int inst, highp vec3 pos, highp vec3 rd, vec3 fall
 	bool back = dot(n, rd) > 0.0;
 	if (back) {
 		n = -n;
+		back = (int(rtgi_data(base + 3).w) & 2) == 0;
 	}
 	highp vec3 ro = pos + n * 0.005;
 	vec4 gi = vec4(0.0, 0.0, 0.0, 1.0);
