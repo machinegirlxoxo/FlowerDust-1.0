@@ -195,8 +195,8 @@ public:
 	float get_volumetric_fog_interior_cell_size() const { return volumetric_fog_interior_cell_size; }
 
 private:
-	float rtgi_full_distance = 10.0;
-	float rtgi_max_distance = 40.0;
+	float rtgi_full_distance = 20.0;
+	float rtgi_max_distance = 60.0;
 	float rtgi_probe_spacing = 1.0;
 	int rtgi_rays_per_probe = 64;
 	float rtgi_energy = 1.0;
