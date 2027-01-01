@@ -4375,6 +4375,7 @@ void RasterizerSceneGLES3::_rtgi_temporal_resolve(Environment *env) {
 		glUniform1f(glGetUniformLocation(p, "rtgi_normal_bias"), v[1].z);
 		glUniform1f(glGetUniformLocation(p, "rtgi_energy"), v[2].x);
 		glUniform2f(glGetUniformLocation(p, "rtgi_ranges"), v[2].y, v[2].z);
+		glUniform1i(glGetUniformLocation(p, "rtgi_probe_visibility"), v[3].x > 0.5);
 		glUniform3fv(glGetUniformLocation(p, "rtgi_origin0"), 1, &v[4].x);
 		glUniform3fv(glGetUniformLocation(p, "rtgi_origin1"), 1, &v[5].x);
 		glUniform3fv(glGetUniformLocation(p, "rtgi_origin2"), 1, &v[6].x);

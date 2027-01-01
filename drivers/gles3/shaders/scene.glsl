@@ -1616,7 +1616,7 @@ vec4 rtgi_irradiance(highp vec3 pos, vec3 n, vec3 to_eye, float view_dist) {
 		vec3 inside = min(g, rtgi_counts - vec3(1.0) - g);
 		float share = (1.0 - cover) * clamp(min(inside.x, min(inside.y, inside.z)) + 0.5, 0.0, 1.0);
 		if (share > 0.001) {
-			vec4 s = rtgi_sample_cascade(c, origin, spacing, g, biased, pos, n, share > 0.02 ? ray_amount : 0.0);
+			vec4 s = rtgi_sample_cascade(c, origin, spacing, g, biased, pos, n, ray_amount);
 			sum += s.rgb * share * s.a;
 			sky += rtgi_cascade_sky * share * s.a;
 			cover += share * s.a;
@@ -1722,7 +1722,8 @@ vec3 rtgi_shade_hit(int base, int inst, highp vec3 pos, highp vec3 rd, vec3 fall
 	highp vec3 ro = pos + n * 0.005;
 	vec4 gi = vec4(0.0, 0.0, 0.0, 1.0);
 	if (!back) {
-		gi = rtgi_irradiance(pos, n, -rd, 1e6);
+		// Ray hits can be behind a wall from the probes too.
+		gi = rtgi_irradiance(pos, n, -rd, 0.0);
 	}
 	if (gi.a < 0.999 && any(greaterThan(fallback_ambient, vec3(0.0)))) {
 		fallback_ambient *= rtgi_sky_rays(pos, n);
