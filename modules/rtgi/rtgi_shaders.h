@@ -154,6 +154,9 @@ bool scene_trace(vec3 ro, vec3 rd, float tmax, float tmin, bool any_hit, bool sh
 						if ((int(scene_data(base + 3).w) & 4) != 0 && scene_hole(base, u, v)) {
 							continue;
 						}
+						if (shadow_only && t * length(d) < float(int(scene_data(base + 3).w) / 16) * 0.01) {
+							continue;
+						}
 						t_hit = t;
 						tri_hit = base;
 						inst_hit = inst;
@@ -302,7 +305,7 @@ vec3 previous_irradiance(vec3 p, vec3 n) {
 				vec3 d = probe - p;
 				float len = length(d);
 				float w = tri_weight * max(0.05, dot(d / max(len, 1e-4), n)) + 1e-5;
-				if (c == 0 && probe_visibility > 0.5) {
+				if (probe_visibility > 0.5) {
 					float hit_t;
 					int hit, hit_inst;
 					if (len > 0.02 && (dot(d / len, n) < -0.25 || scene_trace(p, d / len, len, 1e-4, true, false, hit_t, hit, hit_inst))) {

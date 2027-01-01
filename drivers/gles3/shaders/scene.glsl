@@ -1375,6 +1375,9 @@ bool rtgi_trace(highp vec3 ro, highp vec3 rd, highp float tmax, highp float tmin
 						if ((int(rtgi_data(base + 3).w) & 4) != 0 && rtgi_hole(base, u, v)) {
 							continue;
 						}
+						if (shadow_only && t * length(d) < float(int(rtgi_data(base + 3).w) / 16) * 0.01) {
+							continue;
+						}
 						t_hit = t;
 						tri_hit = base;
 						inst_hit = inst;
@@ -1601,7 +1604,7 @@ w *= tri_weight + 0.001;
 
 // Uses the finest cascade covering the point, fading into the next at its edge.
 vec4 rtgi_irradiance(highp vec3 pos, vec3 n, vec3 to_eye, float view_dist) {
-	float ray_amount = rtgi_probe_visibility ? rtgi_fade(view_dist, 0.0, 0.35) : 0.0;
+	float ray_amount = rtgi_probe_visibility ? rtgi_fade(view_dist, 0.6, 1.0) : 0.0;
 	vec3 sum = vec3(0.0);
 	float cover = 0.0;
 	vec2 sky = vec2(0.0);

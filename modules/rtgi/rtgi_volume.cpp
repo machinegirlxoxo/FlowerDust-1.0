@@ -395,6 +395,7 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 	if (p_mesh.proxy && surfaces.size()) {
 		// Twelve triangles around the mesh, in its average color.
 		Tri tri = surfaces[0].proto;
+		tri.slack = 0;
 		Color sum(0, 0, 0);
 		for (int i = 0; i < surfaces.size(); i++) {
 			sum += surfaces[i].proto.albedo;
@@ -440,6 +441,7 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 		r_used_arrays[surface.array_key] = arrays;
 
 		Tri tri = surface.proto;
+		tri.slack = 0;
 		// Skinned meshes are traced in rest pose, so they cast no traced shadow.
 		tri.casts_shadow = tri.casts_shadow && arrays[Mesh::ARRAY_BONES].get_type() == Variant::NIL;
 		PoolVector<Vector3> verts = arrays[Mesh::ARRAY_VERTEX];
@@ -495,10 +497,10 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 		}
 		if (simple.size()) {
 			tris = simple;
-			// The copy does not quite match what is drawn, so shadow rays that
-			// start on the drawn surface would hit it. Shadow maps still apply.
+			// The copy does not quite match what is drawn, so shadow and visibility
+			// rays that start on the drawn surface skip hits this close to it.
 			for (int i = 0; i < tris.size(); i++) {
-				tris.write[i].casts_shadow = false;
+				tris.write[i].slack = cell * 2;
 			}
 		}
 	}
@@ -540,7 +542,7 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 		_push(blas.tris, t.v0, t.uv2.x);
 		_push(blas.tris, t.v1 - t.v0, t.uv2.y);
 		_push(blas.tris, t.v2 - t.v0, t.albedo_tile);
-		_push(blas.tris, Vector3(t.albedo.r, t.albedo.g, t.albedo.b), (t.casts_shadow ? 1 : 0) + (t.two_sided ? 2 : 0) + (t.cutout > 0 ? 4 + t.cutout * 0.5 : 0));
+		_push(blas.tris, Vector3(t.albedo.r, t.albedo.g, t.albedo.b), (t.casts_shadow ? 1 : 0) + 16 * int(Math::round(MIN(t.slack, 10.0f) * 100)) + (t.two_sided ? 2 : 0) + (t.cutout > 0 ? 4 + t.cutout * 0.5 : 0));
 		_push(blas.tris, Vector3(t.emission.r, t.emission.g, t.emission.b), t.emission_tile);
 		_push(blas.tris, Vector3(t.uv0.x, t.uv0.y, t.uv1.x), t.uv1.y);
 	}

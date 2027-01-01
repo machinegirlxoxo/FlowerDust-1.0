@@ -69,6 +69,7 @@ private:
 		bool casts_shadow;
 		bool two_sided;
 		float cutout; // Alpha below this is a hole. 0 for solid surfaces.
+		float slack; // How far a coarse copy may be from what is drawn.
 		Vector2 uv0, uv1, uv2;
 		int albedo_tile, emission_tile; // Into BLAS::tiles, -1 for none.
 	};
