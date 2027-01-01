@@ -117,7 +117,8 @@ override them, and never switch on something the Environment has off.
 | Screen probe spacing | 16 px | 8 px | 6 px | 4 px |
 | Importance sampling | off | off | on | on |
 | Reflections | off | on | on | on |
-| Ray traced shadows, visibility rays | off | off | on | on |
+| Ray traced shadows | off | off | on | on |
+| Probe visibility rays | on | on | on | on |
 | Surface cache texels | 65536 | 131072 | 262144 | 524288 |
 | Box stand-in size | 0.2 | 0.15 | 0.1 | 0.05 |
 | Triangles built per update | 8000 | 10000 | 20000 | 40000 |
@@ -127,3 +128,27 @@ override them, and never switch on something the Environment has off.
 Demo room, 640x360, llvmpipe, optimized build, one run each. The Environment's
 64 rays per probe applied, so High did not reach 256. Real graphics cards will
 behave differently. GLES2 has no ray traced GI at any preset.
+
+## Open outdoor scenes
+
+| # | Milestone | State |
+|---|---|---|
+| A | Missed probe rays read the Environment's sky | Done, software renderer only |
+| B | Rays pass through cut out foliage; two sided surfaces are lit on both sides | Done, software renderer only |
+| C | Large meshes traced in more detail, no black patches from coarse copies | Done; faint patches remain on rolling terrain |
+| D | Default distances raised from 10 / 40 to 20 / 60 | Done |
+| E | No sky light in closed spaces | Done, software renderer only |
+
+- `rtgi_sky_from_environment` (default on) uses a ProceduralSky or PanoramaSky
+  background, times the background energy and `rtgi_sky_energy`. With any other
+  background, or with it off, `rtgi_sky_color` is used as before. The sun disk
+  of a ProceduralSky is left out and bright spots in a panorama are clamped:
+  use a DirectionalLight for the sun.
+- Closed spaces rely on `rtgi_probe_visibility_rays`. Turning it off lets sky
+  light through walls.
+- Surface cache patches larger than half the probe spacing are not used, so
+  that outdoor light does not smear inside along ground that runs under a wall.
+- Sun light seen through thin walls in the shadow map is not part of RTGI and is
+  unchanged.
+- These changes cost speed: on llvmpipe at 480x270, frames took 18% (open
+  ground) to 77% (foliage canopy) longer. Not measured on a real GPU.

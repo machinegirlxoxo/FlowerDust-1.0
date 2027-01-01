@@ -1604,7 +1604,8 @@ w *= tri_weight + 0.001;
 
 // Uses the finest cascade covering the point, fading into the next at its edge.
 vec4 rtgi_irradiance(highp vec3 pos, vec3 n, vec3 to_eye, float view_dist) {
-	float ray_amount = rtgi_probe_visibility ? rtgi_fade(view_dist, 0.6, 1.0) : 0.0;
+	// As far as the probes are used: where the rays stop, sky light gets in.
+	float ray_amount = rtgi_probe_visibility ? 1.0 : 0.0;
 	vec3 sum = vec3(0.0);
 	float cover = 0.0;
 	vec2 sky = vec2(0.0);

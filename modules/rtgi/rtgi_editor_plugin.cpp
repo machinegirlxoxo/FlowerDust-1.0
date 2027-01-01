@@ -62,8 +62,8 @@ static Spatial *_build_test_scene() {
 	env->set_tonemap_exposure(0.9);
 	env->set_tonemap_white(1.5);
 	env->set("rtgi_enabled", true);
-	env->set("rtgi_full_distance", 14.0);
-	env->set("rtgi_max_distance", 40.0);
+	env->set("rtgi_full_distance", 20.0);
+	env->set("rtgi_max_distance", 60.0);
 	env->set("rtgi_probe_spacing", 1.5);
 	WorldEnvironment *world_environment = memnew(WorldEnvironment);
 	world_environment->set_environment(env);

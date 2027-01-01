@@ -91,7 +91,9 @@ RTGIQuality RTGIQuality::get() {
 	q.max_rays = rays[q.preset];
 	q.spacing_scale = spacing[q.preset];
 	q.reflections = reflections[q.preset];
-	q.shadows = q.visibility_rays = traced[q.preset];
+	q.shadows = traced[q.preset];
+	// Without these rays sky light gets through walls, so no preset drops them.
+	q.visibility_rays = true;
 	q.cache_texels = texels[q.preset];
 	q.proxy_object_size = proxy[q.preset];
 	q.build_triangles = build[q.preset];

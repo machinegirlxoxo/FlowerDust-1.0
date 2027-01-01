@@ -370,6 +370,12 @@ vec4 cached_radiance(int tri, int inst, vec3 pos) {
 	float d20 = dot(local, e1);
 	float d21 = dot(local, e2);
 	float denom = d00 * d11 - d01 * d01;
+	// A coarse patch blends light across walls, as where the ground runs on
+	// under a building. Light those hits directly.
+	float edge = sqrt(max(max(d00, d11), d00 + d11 - 2.0 * d01)) / max(length(scene_data(inst).xyz), 1e-6);
+	if (edge > spacing0 * 0.5 * float(res)) {
+		return vec4(0.0);
+	}
 	vec2 bary = vec2(d11 * d20 - d01 * d21, d00 * d21 - d01 * d20) / denom;
 	vec2 t = clamp(bary * float(res) - 0.5, vec2(0.0), vec2(float(res - 1)));
 	ivec2 t0 = ivec2(t);
