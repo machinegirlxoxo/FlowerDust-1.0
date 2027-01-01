@@ -52,6 +52,8 @@ public:
 		MAX_INSTANCES = 16384,
 		MAX_MESH_TRIS = 4000, // Most detail one mesh is traced with.
 		MIN_MESH_TRIS = 125,
+		MAX_LARGE_MESH_TRIS = 32768, // For meshes over LARGE_MESH_SIZE, such as terrain.
+		LARGE_MESH_SIZE = 32,
 		TILE_SIZE = 64, // Material textures are traced at this resolution.
 		MAX_TILES = 128,
 		TRI_TEXELS = 6,

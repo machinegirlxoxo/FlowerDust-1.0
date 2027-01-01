@@ -372,8 +372,11 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 		int indices = mesh->surface_get_array_index_len(surfaces[i].index);
 		full_tris += (indices > 0 ? indices : mesh->surface_get_array_len(surfaces[i].index)) / 3;
 	}
-	if (!p_mesh.proxy && full_tris > mesh_tris) {
-		key = hash_djb2_one_64(mesh_tris, key);
+	// A large mesh such as terrain needs far more triangles to stay close to
+	// what is drawn.
+	const int cap = mesh->get_aabb().get_longest_axis_size() > LARGE_MESH_SIZE ? MIN(mesh_tris * 8, int(MAX_LARGE_MESH_TRIS)) : mesh_tris;
+	if (!p_mesh.proxy && full_tris > cap) {
+		key = hash_djb2_one_64(cap, key);
 	}
 
 	if (blas_cache.has(key)) {
@@ -466,7 +469,7 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 	}
 	// Detailed meshes would use up the triangle limit, so trace a coarser copy:
 	// corners in the same grid cell merge, and flattened triangles drop out.
-	if (!p_mesh.proxy && tris.size() > mesh_tris) {
+	if (!p_mesh.proxy && tris.size() > cap) {
 		float cell = mesh->get_aabb().get_longest_axis_size() / 128.0;
 		Vector<Tri> simple;
 		for (int pass = 0; pass < 16 && cell > 0; pass++, cell *= 1.4) {
@@ -486,12 +489,17 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 					simple.push_back(t);
 				}
 			}
-			if (simple.size() <= mesh_tris) {
+			if (simple.size() <= cap) {
 				break;
 			}
 		}
 		if (simple.size()) {
 			tris = simple;
+			// The copy does not quite match what is drawn, so shadow rays that
+			// start on the drawn surface would hit it. Shadow maps still apply.
+			for (int i = 0; i < tris.size(); i++) {
+				tris.write[i].casts_shadow = false;
+			}
 		}
 	}
 	if (tris.empty()) {
