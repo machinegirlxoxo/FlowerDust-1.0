@@ -124,6 +124,39 @@ void RTGIVolume::_material_colors(const Ref<Material> &p_mat, Color &r_albedo, C
 	}
 }
 
+// What a custom shader cuts out of its surface, as far as it can be told from
+// outside: a shader that sets ALPHA_SCISSOR, and the first of its albedo
+// textures that has an alpha channel.
+static Ref<Texture> _shader_cutout(const Ref<ShaderMaterial> &p_mat, float &r_threshold, bool &r_two_sided) {
+	Ref<Shader> shader = p_mat.is_valid() ? p_mat->get_shader() : Ref<Shader>();
+	if (shader.is_null()) {
+		return Ref<Texture>();
+	}
+	const String code = shader->get_code();
+	r_two_sided = code.find("cull_disabled") >= 0;
+	if (code.find("ALPHA_SCISSOR") < 0) {
+		return Ref<Texture>();
+	}
+	Ref<Texture> found;
+	List<PropertyInfo> params;
+	shader->get_param_list(&params);
+	for (List<PropertyInfo>::Element *E = params.front(); E; E = E->next()) {
+		const StringName name = String(E->get().name).replace_first("shader_param/", "");
+		const Variant value = p_mat->get_shader_param(name);
+		if (String(name).find("scissor") >= 0 && value.get_type() == Variant::REAL) {
+			r_threshold = CLAMP(float(value), 0.01f, 0.99f);
+		}
+		Ref<Texture> texture = value;
+		if (found.is_null() && texture.is_valid() && String(name).find("normal") < 0) {
+			Ref<Image> img = texture->get_data();
+			if (img.is_valid() && img->detect_alpha() != Image::ALPHA_NONE) {
+				found = texture;
+			}
+		}
+	}
+	return found;
+}
+
 static float _half_area(const AABB &p_box) {
 	Vector3 s = p_box.size;
 	return s.x * s.y + s.y * s.z + s.z * s.x;
@@ -328,6 +361,19 @@ uint64_t RTGIVolume::_get_blas(const RTGIMesh &p_mesh, int &r_tri_total, Map<uin
 		surface.proto.albedo_tile = -1;
 		surface.proto.emission_tile = -1;
 		surface.uv_scale = Vector3(1, 1, 1);
+		Ref<ShaderMaterial> shm = mat;
+		if (shm.is_valid()) {
+			float threshold = 0.5;
+			bool two_sided = false;
+			Ref<Texture> holes = _shader_cutout(shm, threshold, two_sided);
+			surface.proto.two_sided = two_sided;
+			uint64_t tile = holes.is_valid() ? _get_tile(holes, Color(1, 1, 1), 1, false) : 0;
+			if (tile) {
+				surface.proto.cutout = threshold;
+				surface.proto.albedo_tile = tiles.size();
+				tiles.push_back(tile);
+			}
+		}
 		// Triplanar materials keep the texture's average color.
 		if (sm.is_valid() && !sm->get_flag(SpatialMaterial::FLAG_UV1_USE_TRIPLANAR)) {
 			surface.uv_scale = sm->get_uv1_scale();

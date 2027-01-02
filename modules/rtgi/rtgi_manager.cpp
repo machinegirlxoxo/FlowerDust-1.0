@@ -140,6 +140,16 @@ static bool _has_holes(const RTGIMesh &p_mesh) {
 		if (mat.is_valid() && (mat->get_flag(SpatialMaterial::FLAG_USE_ALPHA_SCISSOR) || mat->get_feature(SpatialMaterial::FEATURE_TRANSPARENT))) {
 			return true;
 		}
+		Ref<ShaderMaterial> shm = gi ? gi->get_material_override() : Ref<Material>();
+		if (shm.is_null() && mi) {
+			shm = mi->get_surface_material(s);
+		}
+		if (shm.is_null()) {
+			shm = p_mesh.mesh->surface_get_material(s);
+		}
+		if (shm.is_valid() && shm->get_shader().is_valid() && shm->get_shader()->get_code().find("ALPHA_SCISSOR") >= 0) {
+			return true;
+		}
 	}
 	return false;
 }
